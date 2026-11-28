@@ -93,10 +93,11 @@ def test_idle_settings_sit_in_the_points_settings_panel_not_the_points_tab():
         assert fragment in panel, fragment
         assert fragment not in points, fragment
     assert settings.count('id="idle-channels-list"') == 1
-    # the Points tab keeps the status, the listed channels and the log only
-    assert 'id="points-status"' in points and 'id="points-table"' in points and 'id="points-log"' in points
-    assert points.count('<section') == 3
-    assert 'points-history-section' not in points
+    # the Points tab keeps the status with its shortcuts and pause, the listed channels and the log only:
+    # an element that moves in or out (settings, history) changes this list
+    assert re.findall(r'id="([^"]+)"', points) == [
+        "points-tab", "points-status", "points-open-settings", "points-open-history", "points-pause-btn",
+        "points-pause-error", "points-table", "points-tbody", "points-empty", "points-log"]
 
 
 def test_points_tab_has_shortcut_buttons_with_default_labels():
@@ -609,3 +610,18 @@ def test_every_locale_points_to_the_settings_points_tab_for_an_empty_list():
         text = gui["points"]["no_channels"]
         # the list is under Settings > Points, not on the Points tab: name both tabs as the UI shows them
         assert f'{gui["tabs"]["settings"]} > {gui["tabs"]["points"]}' in text, (path.name, text)
+
+
+@needs_node
+def test_an_empty_gain_keeps_its_dash_and_is_marked_for_the_stacked_layout():
+    run_points(r"""
+updatePointsState({paused: false, active: true, channels: [
+    {login: 'one', name: 'One', live: true, balance: 1, last_gain: {points: 5, reason: 'WATCH', at: 'bad'}},
+    {login: 'two', name: 'Two', live: false, balance: null, last_gain: null}]});
+const [one, two] = tableRows();
+assert.ok(!one.children[3].classes.has('points-gain-none'));
+assert.equal(two.children[3].textContent, '-', 'the wide table still shows the dash');
+assert.ok(two.children[3].classes.has('points-gain-none') && two.children[3].attrs.role === 'cell');
+""")
+    stacked = CSS[CSS.index("@media (max-width: 600px)"):]
+    assert ".points-channel-table .points-gain-none { display: none; }" in stacked[:stacked.index("\n}\n")]

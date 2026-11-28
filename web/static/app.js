@@ -2886,7 +2886,8 @@ function renderPoints() {
         row.dataset.login = String(channel.login);
         const live = channel.live === true;
         const gain = formatPointsGain(channel.last_gain, t.reasons || {});
-        const gainCell = makeElement('td', {class: 'points-gain', role: 'cell'});
+        // an empty gain shows a dash in the table; the stacked layout hides it instead of giving it a line
+        const gainCell = makeElement('td', {class: gain ? 'points-gain' : 'points-gain points-gain-none', role: 'cell'});
         if (gain) {
             gainCell.appendChild(makeElement('span', {class: gain.up ? 'points-gain-amount points-gain-up' : 'points-gain-amount'}, gain.amount));
             gainCell.appendChild(makeElement('span', {class: 'points-gain-reason'}, gain.label));
@@ -3001,6 +3002,12 @@ function renderPointsHistory() {
     document.getElementById('points-history-bets').replaceChildren(makeElement('tr', {}, null, row => {
         HISTORY_BET_KEYS.forEach(key => row.appendChild(makeElement('td', {}, Number(entry.bets?.[key] ?? 0).toLocaleString())));
     }));
+}
+
+// the chart is drawn at its element's width: draw it again when that width changes, also when its view opens
+function onPointsChartResize() {
+    const width = document.getElementById('points-history-chart').clientWidth;
+    if (width && width !== pointsHistoryWidth) renderPointsHistory();
 }
 
 function onPointsHistoryChannelChange(event) {
@@ -3199,7 +3206,7 @@ function buildChannelOptionsPanel(login, options, onChange) {
     limit.dataset.option = 'points_limit';
     limit.value = Number.isInteger(options.points_limit) ? String(options.points_limit) : '';
     limit.addEventListener('change', onChange);
-    panel.appendChild(labelled('idle-option',
+    panel.appendChild(labelled('idle-option idle-option-limit',
         makeElement('span', {}, t.opt_points_limit || 'Stop staying at this balance (empty: no limit)'), limit));
     return panel;
 }
@@ -4126,6 +4133,8 @@ function initializeSubTabs(group) {
 function openSubTab(tabName, group, name) {
     switchTab(tabName);
     switchSubTab(group, name);
+    // the shortcut that was clicked is now hidden: keep keyboard focus on the view it opened
+    document.querySelector(`[data-${group}-tab="${name}"]`)?.focus();
 }
 
 // ==================== Event Listeners ====================
@@ -4143,13 +4152,8 @@ document.addEventListener('DOMContentLoaded', () => {
     });
     initializeSubTabs('settings');
     initializeSubTabs('history');
-    // the chart is drawn at its element's width: draw it again when that width changes, also when its view opens
     const pointsChart = document.getElementById('points-history-chart');
-    if (pointsChart && typeof ResizeObserver === 'function') {
-        new ResizeObserver(() => {
-            if (pointsChart.clientWidth && pointsChart.clientWidth !== pointsHistoryWidth) renderPointsHistory();
-        }).observe(pointsChart);
-    }
+    if (pointsChart && typeof ResizeObserver === 'function') new ResizeObserver(onPointsChartResize).observe(pointsChart);
     document.getElementById('points-open-settings').addEventListener('click', () => openSubTab('settings', 'settings', 'points'));
     document.getElementById('points-open-history').addEventListener('click', () => openSubTab('history', 'history', 'points'));
 
@@ -4837,7 +4841,7 @@ function makeHistoryPageBtn(label, onClick) {
     btn.textContent = label;
     btn.style.cssText =
         'padding:5px 12px; border-radius:6px; border:1px solid var(--border-color,#444);' +
-        'background:var(--bg-button,#313244); color:var(--text-primary,#cdd6f4); cursor:pointer;';
+        'background:var(--secondary-bg); color:var(--text-primary); cursor:pointer;';
     btn.addEventListener('click', onClick);
     return btn;
 }

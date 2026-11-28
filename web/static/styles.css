@@ -1602,7 +1602,10 @@ header h1 {
 .idle-options-panel select, .idle-options-panel input[type="number"] { width: 100%; max-width: 100%; box-sizing: border-box; margin: 0; }
 .idle-options-panel input[type="number"] { max-width: 160px; }
 /* the checkboxes and the balance limit have long labels: a whole row each */
-.idle-options-panel .checkbox-label, .idle-options-panel > .idle-option:last-child { grid-column: 1 / -1; }
+.idle-options-panel .checkbox-label, .idle-options-panel .idle-option-limit { grid-column: 1 / -1; }
+/* the balance limit sits next to its label when they fit on one line */
+.idle-options-panel .idle-option-limit { flex-direction: row; flex-wrap: wrap; align-items: center; column-gap: 12px; }
+.idle-options-panel .idle-option-limit input { width: 140px; }
 .idle-import-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-top: 12px; }
 .idle-import-row .help-text { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 .idle-channel-add-row { display: flex; align-items: center; gap: 8px; max-width: 480px; margin-top: 12px; }
@@ -3283,7 +3286,10 @@ body.dark-mode { --points-accent-text: #bf94ff; --points-up-text: var(--success-
     .points-channel-table .points-channel { grid-column: 1 / -1; overflow-wrap: anywhere; white-space: normal; }
     .points-channel-table .points-balance { grid-column: 2; grid-row: 2; }
     .points-channel-table .points-gain { grid-column: 2; grid-row: 3; text-align: right; }
+    .points-channel-table .points-gain-amount { display: inline; }
+    .points-channel-table .points-gain-reason { margin-left: 6px; }
     .points-channel-table .points-gain-time { display: block; margin-left: 0; }
+    .points-channel-table .points-gain-none { display: none; }
     .points-channel-table tr[aria-current="true"] { background: rgba(145, 70, 255, 0.07); box-shadow: inset 3px 0 0 var(--accent-color); }
     .points-channel-table tr[aria-current="true"] > td,
     .points-channel-table tr[aria-current="true"] > td:first-child { background: none; box-shadow: none; }
@@ -3309,6 +3315,9 @@ body.dark-mode { --points-accent-text: #bf94ff; --points-up-text: var(--success-
         .points-settings > div > .settings-section:last-child { margin-bottom: 0; }
     }
 }
+
+/* Drop History: the native date picker icon follows the theme */
+body.dark-mode #history-filter-since { color-scheme: dark; }
 
 /* History > Channel points */
 .history-view-tabs { padding: 12px 16px 0; margin-bottom: 0; }
