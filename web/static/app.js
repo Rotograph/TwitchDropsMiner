@@ -2946,6 +2946,7 @@ const POINTS_SETTINGS = {
     prediction_strategy: {default: 'smart'},
     prediction_percent: {default: 5, min: 1, max: 100},
     prediction_max_points: {default: 1000, min: 10, max: 250000},
+    prediction_max_pool_percent: {default: 10, min: 0, max: 100},
     prediction_min_balance: {default: 0, min: 0, max: 10000000},
     prediction_min_voters: {default: 0, min: 0, max: 1000000},
     prediction_min_odds: {default: 1.0, min: 1, max: 100, decimals: 2},
@@ -3653,7 +3654,7 @@ function applyTranslations(t) {
         for (const [id, parts] of Object.entries(shortcuts)) {
             // the label span only: the button also holds its icon
             const label = document.getElementById(id)?.querySelector('.points-action-label');
-            if (label) label.textContent = parts.join(' › ');
+            if (label) label.textContent = parts.join(' > ');
         }
     }
     if (tabButtons.help && t.gui?.tabs) tabButtons.help.textContent = t.gui.tabs.help;

@@ -76,13 +76,19 @@ class PredictionStrategy:
         return max(indexes, key=users.__getitem__)
 
     @classmethod
-    def odds(cls, outcomes: list[JsonType], index: int) -> float | None:
-        """Payout per point of the outcome at index: all points over its points.
+    def pool(cls, outcomes: list[JsonType]) -> int:
+        """All points placed on the outcomes."""
+        return sum(cls._count(o, "total_points") for o in outcomes)
 
-        An outcome without points is infinite when others have points and unknown when none has.
+    @classmethod
+    def odds(cls, outcomes: list[JsonType], index: int, stake: int = 0) -> float | None:
+        """Payout per point of the outcome at index once stake joins it: (all points + stake) over (its points + stake).
+
+        The stake counts because a bet lowers its own payout: in a small pool it can halve it. Without a
+        stake, an outcome without points is infinite when others have points and unknown when none has.
         """
-        total = sum(cls._count(o, "total_points") for o in outcomes)
-        own = cls._count(outcomes[index], "total_points")
+        total = cls.pool(outcomes) + stake
+        own = cls._count(outcomes[index], "total_points") + stake
         if own:
             return total / own
         return math.inf if total else None
@@ -101,8 +107,9 @@ class Predictions:
 
     Events come from the `predictions-channel-v1` topic; `predictions-user-v1` reports bets the account
     made (`prediction-made`, also from a browser: no bet from TDM then) and the results of TDM's bets.
-    An event is handled once: when its timer fires, when it ends (not ACTIVE), or when the account bet on
-    it. An update without a usable window is skipped, not handled (logged once, and only while
+    An event is handled once: when its timer fires while the loop runs, when it ends (not ACTIVE), or when
+    the account bet on it. A timer that fires while the loop is down (a reload) leaves the event open.
+    An update without a usable window is skipped, not handled (logged once, and only while
     predictions may act). Every check runs again when the timer fires: the loop runs, points are not
     paused, mining time, the channel is listed, live and not one drops can use, predictions are on,
     the event is still ACTIVE and not bet on, and 10 <= amount <= min(prediction_max_points, balance).
@@ -163,12 +170,13 @@ class Predictions:
         event_id = event.get("id") if isinstance(event, dict) else None
         if not isinstance(event, dict) or not isinstance(event_id, str) or not event_id:
             return
+        if event.get("status") != "ACTIVE":
+            # locked, resolved or canceled: no bet any more, also not after a late ACTIVE; checked before
+            # listed(), which is None for a moment after a channel reload
+            self._handle(event_id)
+            return
         channel = self._service.listed(str(channel_id))
         if channel is None:
-            return
-        if event.get("status") != "ACTIVE":
-            # locked, resolved or canceled: no bet any more, also not after a late ACTIVE
-            self._handle(event_id)
             return
         if not self._service.active or event_id in self._handled:
             return
@@ -231,10 +239,14 @@ class Predictions:
     async def _fire(self, event_id: str, delay: float) -> None:
         await asyncio.sleep(delay)
         self._timers.pop(event_id, None)
+        if not self._service.active:
+            # due while the loop is down for a reload: the event stays open, so its next update arms it again
+            logger.info("Bet on prediction %s waits: idle watching is reloading", event_id)
+            return
         await self.bet(event_id)
 
-    def _refusal(self, channel: Channel, event: JsonType) -> tuple[str, int, int] | str:
-        """(outcome id, outcome index, amount) of the bet to place, or why there is none."""
+    def _refusal(self, channel: Channel, event: JsonType) -> tuple[str, int, int, float] | str:
+        """(outcome id, outcome index, amount, odds after the stake) of the bet to place, or why there is none."""
         tw = self._twitch
         if not self._service.may_act(channel, "predictions_enabled"):
             return NOT_ALLOWED
@@ -262,13 +274,17 @@ class Predictions:
         outcome_id = outcomes[index].get("id")
         if not isinstance(outcome_id, str) or not outcome_id:
             return "no outcome id"
-        if st.prediction_min_odds > 1.0:
-            odds = PredictionStrategy.odds(outcomes, index)
-            if odds is None:
-                return "odds unknown"
-            if odds < st.prediction_min_odds:
-                return "odds below minimum"
-        return outcome_id, index, amount
+        if st.prediction_max_pool_percent:
+            # a stake large against the outcome's pool lowers its own payout the most (see docs/usage.md)
+            cap = PredictionStrategy._count(outcomes[index], "total_points") * st.prediction_max_pool_percent // 100
+            amount = min(amount, cap)
+            if amount < MIN_BET:
+                return "stake above the pool share"
+        odds = PredictionStrategy.odds(outcomes, index, amount)
+        assert odds is not None  # a stake of at least MIN_BET always gives odds
+        if st.prediction_min_odds > 1.0 and odds < st.prediction_min_odds:
+            return "odds below minimum"
+        return outcome_id, index, amount, odds
 
     async def bet(self, event_id: str) -> None:
         """Place the one bet of an event, or log why not; the event is handled either way."""
@@ -288,7 +304,7 @@ class Predictions:
         if isinstance(choice, str):
             self._skip(channel, event, choice)
             return
-        outcome_id, index, amount = choice
+        outcome_id, index, amount, odds = choice
         op = GQL_OPERATIONS["MakePrediction"].with_variables({"input": {
             "eventID": event_id, "outcomeID": outcome_id, "points": amount,
             "transactionID": secrets.token_hex(16),
@@ -310,7 +326,11 @@ class Predictions:
         if code is None:
             outcome = event["outcomes"][index].get("title")
             outcome = outcome if isinstance(outcome, str) else outcome_id
-            logger.info("Bet %d points on %s", amount, channel.name)
+            # odds after the stake and the pool before it, so the server log alone shows what each bet risked
+            logger.info(
+                "Bet %d points on %s at odds %.2f (pool %d)",
+                amount, channel.name, odds, PredictionStrategy.pool(event["outcomes"]),
+            )
             self._twitch.gui.points.log("bet_placed", points=amount, outcome=outcome, channel=channel.name, title=title)
             return
         logger.warning("Bet on %s was not accepted (%s)", channel.name, code)
@@ -350,5 +370,5 @@ class Predictions:
         else:
             return
         self._service.history.bet(channel_id, login, kind, won if type(won) is int else 0, stake)
-        logger.info("Prediction on %s ended: %s", name, kind)
+        logger.info("Prediction on %s ended: %s (stake %d, won %d)", name, kind, stake, won if kind == "WIN" else 0)
         del self._placed[event_id]

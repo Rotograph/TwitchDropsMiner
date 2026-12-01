@@ -39,7 +39,8 @@ class ChatPresence:
     """One IRC websocket in the chat of the idle-watched channel (setting `join_chat`).
 
     It sends PASS (the session's access token), NICK (the account's login), JOIN and PONG only. It
-    leaves on a switch, when the loop stops or pauses, and reconnects with a backoff of at most
+    leaves on a switch, when the loop stops or pauses (not for the short inventory reload, see
+    KEEP_EVENTS_STATES), and reconnects with a backoff of at most
     CHAT_BACKOFF_MAX seconds while the channel is still wanted; the backoff starts over only after a
     connection stayed up CHAT_STABLE_SECONDS. After a refused login it does not connect again until the
     account, the token or the `join_chat` setting changes. The token is never logged.
@@ -62,8 +63,15 @@ class ChatPresence:
             self._refused = None
 
     def follow(self, channel: Channel | None) -> None:
-        """Sit in channel's chat (None: leave the current one)."""
-        if channel is not None and channel is self._channel and self._task is not None and not self._task.done():
+        """Sit in channel's chat (None: leave the current one).
+
+        A channel reload builds new Channel objects, so the same id keeps the connection and adopts the newer object.
+        """
+        if (
+            channel is not None and self._channel is not None and channel.id == self._channel.id
+            and self._task is not None and not self._task.done()
+        ):
+            self._channel = channel
             return
         self.leave()
         if channel is not None:
@@ -90,7 +98,8 @@ class ChatPresence:
             self._twitch.gui.points.log("chat_left", channel=channel.name)
 
     def _wanted(self, channel: Channel) -> bool:
-        return channel is self._service.watched and self._service.may_act(channel, "join_chat")
+        watched = self._service.watched
+        return watched is not None and watched.id == channel.id and self._service.may_act(watched, "join_chat")
 
     @task_wrapper
     async def _run(self, channel: Channel) -> None:

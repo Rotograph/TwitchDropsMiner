@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+import math
 import re
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
@@ -11,6 +12,7 @@ import aiohttp
 import pytest
 
 import src.services.chat_presence as chat_mod
+import src.services.idle_watch as idle_mod
 import src.services.points_common as points_common
 import src.services.predictions as pred_mod
 from src.api.gql_client import GQLClient
@@ -578,6 +580,37 @@ async def test_an_event_that_ends_before_the_timer_gets_no_bet(status):
     await asyncio.sleep(0.2)
     assert sent(tw) == []
     assert svc.events.predictions._timers == {}
+
+
+@pytest.mark.asyncio
+async def test_an_event_that_ends_while_its_channel_is_not_tracked_gets_no_bet():
+    # between CHANNELS_CLEANUP and track() the listed channel is missing; a kept timer must still end
+    svc, tw, *_ = setup(reply=BET_OK, prediction_delay_seconds=1)
+    preds = svc.events.predictions
+    await preds.process_event(1, event(window=2, ago=0.95))
+    a = tw.channels.pop(1)
+    await preds.process_event(1, event(status="LOCKED", window=2, ago=0.95))
+    tw.channels[1] = a
+    await asyncio.sleep(0.2)
+    assert sent(tw) == [] and preds._timers == {} and "e1" in preds._handled
+
+
+@pytest.mark.asyncio
+async def test_a_bet_due_while_the_loop_is_down_waits_for_the_next_update(caplog):
+    # a reload keeps the armed timer; firing then must not use the event up
+    svc, tw, *_ = setup(reply=BET_OK, prediction_delay_seconds=1, prediction_strategy="most_voted")
+    preds = svc.events.predictions
+    running = svc._task
+    await preds.process_event(1, event(window=2, ago=0.95))
+    svc._task = None  # the loop is down for the reload
+    with caplog.at_level(logging.INFO, logger="TwitchDrops"):
+        await asyncio.sleep(0.2)
+    assert "Bet on prediction e1 waits" in caplog.text
+    assert sent(tw) == [] and "e1" not in preds._handled and preds._timers == {}
+    svc._task = running
+    await preds.process_event(1, event(window=2, ago=1.0))
+    await asyncio.sleep(0.2)
+    assert len(sent(tw)) == 1
 
 
 @pytest.mark.asyncio
@@ -1167,6 +1200,56 @@ async def test_chat_follow_leaves_on_switch_and_stop():
 
 
 @pytest.mark.asyncio
+async def test_chat_keeps_the_connection_for_a_retracked_channel_object():
+    # a channel reload builds new Channel objects: the same id is the same chat
+    hold = asyncio.Event()
+
+    class HeldChat(FakeChat):
+        async def receive(self, timeout=None):
+            if self.messages:
+                return self.messages.pop(0)
+            await hold.wait()
+            return CLOSED
+
+    svc, tw, a, _, session, chat = chat_setup([HeldChat([text(WELCOME)]), HeldChat([])])
+    chat.follow(a)
+    await settle()
+    first = chat._task
+    a2 = chan(1, "a")
+    svc.watched = a2
+    chat.follow(a2)
+    await settle()
+    assert chat._task is first and not first.done()
+    assert chat._channel is a2
+    assert chat._wanted(a) and chat._wanted(a2)
+    assert session.ws_connect.call_count == 1 and logged(tw) == ["chat_joined"]
+    chat.leave()
+    await settle()
+
+
+@pytest.mark.asyncio
+async def test_failing_tick_without_a_pick_leaves_the_chat(monkeypatch):
+    svc, tw, *_ = setup()
+    svc.watched = None
+    svc._chat = MagicMock()
+    ticks = 0
+
+    async def failing_tick():
+        nonlocal ticks
+        ticks += 1
+        if ticks > 1:
+            raise asyncio.CancelledError
+        raise RuntimeError("bad tick")
+
+    monkeypatch.setattr(svc, "_tick", failing_tick)
+    monkeypatch.setattr(svc, "allowed", lambda: True)
+    monkeypatch.setattr(idle_mod, "IDLE_TICK_SECONDS", 0)
+    with pytest.raises(asyncio.CancelledError):
+        await svc._loop()
+    svc._chat.follow.assert_called_with(None)
+
+
+@pytest.mark.asyncio
 async def test_stop_leaves_the_chat():
     svc, *_ = setup()
     svc._chat = MagicMock()
@@ -1189,14 +1272,15 @@ def refusal(preds, tw, message):
     ({"prediction_min_voters": 31}, ((10, 1), (20, 1)), 1000, "too few voters"),
     ({"prediction_min_voters": 0}, ((0, 0), (0, 0)), 1000, "ok"),  # no voters, no minimum
     ({"prediction_min_voters": 1}, ((0, 0), (0, 0)), 1000, "too few voters"),
-    # odds of the chosen outcome (most_voted: the first): 150 / 50 = 3
-    ({"prediction_min_odds": 3}, ((10, 50), (5, 100)), 1000, "ok"),  # exactly the minimum
-    ({"prediction_min_odds": 3.01}, ((10, 50), (5, 100)), 1000, "odds below minimum"),
+    # odds of the chosen outcome (most_voted: the first) after the stake of 50: (150 + 50) / (50 + 50) = 2
+    ({"prediction_min_odds": 2}, ((10, 50), (5, 100)), 1000, "ok"),  # exactly the minimum
+    ({"prediction_min_odds": 2.01}, ((10, 50), (5, 100)), 1000, "odds below minimum"),
     ({"prediction_min_odds": 1.0}, ((10, 100), (5, 0)), 1000, "ok"),  # 1.0 never blocks
     ({"prediction_min_odds": 1.0}, ((10, 0), (5, 0)), 1000, "ok"),
-    ({"prediction_min_odds": 50}, ((10, 0), (5, 100)), 1000, "ok"),  # no points on the choice: infinite
-    ({"prediction_min_odds": 1.5}, ((10, 0), (5, 0)), 1000, "odds unknown"),  # no points at all
-    ({"prediction_min_odds": 1.5}, ((10, 100), (5, 0)), 1000, "odds below minimum"),  # odds 1
+    ({"prediction_min_odds": 3}, ((10, 0), (5, 100)), 1000, "ok"),  # no points on the choice: 150 / 50
+    ({"prediction_min_odds": 50}, ((10, 0), (5, 100)), 1000, "odds below minimum"),
+    ({"prediction_min_odds": 1.5}, ((10, 0), (5, 0)), 1000, "odds below minimum"),  # no points at all: 50 / 50
+    ({"prediction_min_odds": 1.5}, ((10, 100), (5, 0)), 1000, "odds below minimum"),  # 150 / 150
     ({"prediction_strategy": "fixed", "prediction_fixed_option": 2}, ((10, 1), (20, 1)), 1000, "ok"),
     ({"prediction_strategy": "fixed", "prediction_fixed_option": 3}, ((10, 1), (20, 1)), 1000, "option 3 not offered"),
     ({"prediction_strategy": "fixed", "prediction_fixed_option": 1}, ((10, 1),), 1000, "fewer than two outcomes"),
@@ -1212,8 +1296,82 @@ async def test_prediction_filters_and_fixed_option(options, pairs, balance, expe
 @pytest.mark.asyncio
 async def test_fixed_option_picks_the_outcome_by_position_not_by_counts():
     svc, tw, *_ = setup(reply=BET_OK, prediction_strategy="fixed", prediction_fixed_option=2)
-    outcome_id, index, _ = refusal(svc.events.predictions, tw, event(window=600, ago=0, pairs=((99, 99), (1, 1), (50, 50))))
+    outcome_id, index, *_ = refusal(svc.events.predictions, tw, event(window=600, ago=0, pairs=((99, 99), (1, 1), (50, 50))))
     assert (outcome_id, index) == ("o1", 1)
+
+
+@pytest.mark.parametrize(("percent", "chosen", "expected"), [
+    (10, 200, 20),  # 10% of the 200 points already on the chosen outcome
+    (10, 50, "stake above the pool share"),  # cap 5
+    (10, 0, "stake above the pool share"),  # an empty outcome: cap 0, no error
+    (10, True, "stake above the pool share"),  # a bad count is 0
+    (10, -5, "stake above the pool share"),
+    (0, 200, 1000),  # off: the plain stake
+    (100, 500, 500),
+    (100, 5000, 1000),  # the cap never raises the stake
+])
+@pytest.mark.asyncio
+async def test_pool_share_caps_the_stake(percent, chosen, expected):
+    svc, tw, *_ = setup(reply=BET_OK, prediction_strategy="most_voted", prediction_max_pool_percent=percent)
+    svc.balances[1] = 100_000  # 5% is 5000, max_points 1000
+    message = event(window=600, ago=0, pairs=((10, 0), (5, 100)))
+    message["data"]["event"]["outcomes"][0]["total_points"] = chosen
+    result = refusal(svc.events.predictions, tw, message)
+    assert (result if isinstance(result, str) else result[2]) == expected
+
+
+@pytest.mark.asyncio
+async def test_pool_share_is_checked_after_the_outcome_and_before_the_odds():
+    # the uncapped stake and the choice come first: one outcome is "fewer than two outcomes", not a pool reason
+    svc, tw, *_ = setup(reply=BET_OK, prediction_strategy="most_voted", prediction_max_pool_percent=10)
+    preds = svc.events.predictions
+    assert refusal(preds, tw, event(window=600, ago=0, pairs=((10, 0),))) == "fewer than two outcomes"
+    # the odds use the capped stake: 20 on 200 of 300 gives (300 + 20) / (200 + 20) = 1.45
+    svc.balances[1] = 100_000
+    tw.settings.prediction_min_odds = 1.46
+    assert refusal(preds, tw, event(window=600, ago=0, pairs=((10, 200), (5, 100)))) == "odds below minimum"
+    tw.settings.prediction_min_odds = 1.45
+    assert refusal(preds, tw, event(window=600, ago=0, pairs=((10, 200), (5, 100))))[2] == 20
+
+
+@pytest.mark.parametrize(("pairs", "odds"), [
+    (((1, 50), (1, 100)), 3.0), (((1, 0), (1, 100)), math.inf), (((1, 0), (1, 0)), None),
+])
+def test_odds_without_stake_match_the_old_formula(pairs, odds):
+    assert PredictionStrategy.odds(outcomes(*pairs), 0) == odds
+
+
+@pytest.mark.parametrize(("pairs", "stake", "odds"), [
+    (((1, 50), (1, 100)), 50, 2.0), (((1, 0), (1, 100)), 50, 3.0), (((1, 0), (1, 0)), 50, 1.0),
+    (((1, 1), (1, 1)), 50, 52 / 51),
+])
+def test_odds_count_the_own_stake(pairs, stake, odds):
+    assert PredictionStrategy.odds(outcomes(*pairs), 0, stake) == pytest.approx(odds)
+
+
+@pytest.mark.asyncio
+async def test_placed_bet_logs_odds_and_pool(caplog):
+    # most_voted picks o1 (50 of 150 points); the stake is 50: (150 + 50) / (50 + 50) = 2
+    svc, tw, *_ = setup(reply=BET_OK, prediction_strategy="most_voted")
+    with caplog.at_level(logging.INFO, logger="TwitchDrops"):
+        await svc.events.predictions.process_event(1, event())
+        await settle()
+    assert "Bet 50 points on A at odds 2.00 (pool 150)" in caplog.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("message", "line"), [
+    (result("WIN", won=120), "ended: WIN (stake 50, won 120)"),
+    (result("LOSE"), "ended: LOSE (stake 50, won 0)"),
+    (result("REFUND"), "ended: REFUND (stake 50, won 0)"),
+])
+async def test_result_line_carries_stake_and_payout(caplog, message, line):
+    svc, tw, *_ = setup(reply=BET_OK)
+    await svc.events.predictions.process_event(1, event())
+    await settle()
+    with caplog.at_level(logging.INFO, logger="TwitchDrops"):
+        await svc.events.predictions.process_result(42, message)
+    assert f"Prediction on A {line}" in caplog.text
 
 
 @pytest.mark.asyncio

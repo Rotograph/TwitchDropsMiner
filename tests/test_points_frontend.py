@@ -104,9 +104,12 @@ def test_points_tab_has_shortcut_buttons_with_default_labels():
     points = block('<div id="points-tab"', '<!-- Settings Tab -->')
     # an icon, then the label span that applyTranslations fills
     assert re.search(r'id="points-open-settings"[^>]*><svg [^>]*aria-hidden="true".*?</svg>'
-                     r'<span class="points-action-label">Settings › Points</span>', points)
+                     r'<span class="points-action-label">Settings &gt; Points</span>', points)
     assert re.search(r'id="points-open-history"[^>]*><svg [^>]*aria-hidden="true".*?</svg>'
-                     r'<span class="points-action-label">History › Channel points</span>', points)
+                     r'<span class="points-action-label">History &gt; Channel points</span>', points)
+    # the pause button shares the shortcut style, and all three keep the focus ring
+    assert 'id="points-pause-btn" class="secondary-btn points-action-btn"' in points
+    assert '.points-action-btn:focus-visible' in CSS
 
 
 def test_every_points_option_has_a_control_matching_the_server_keys():
@@ -307,7 +310,7 @@ for (const key of ['follow_raids', 'join_chat', 'predictions_enabled']) assert.e
 assert.equal(control('prediction_strategy').value, 'smart');
 assert.equal(control('prediction_percent').value, '5');
 assert.equal(control('prediction_max_points').value, '1000');
-for (const [key, value] of [['prediction_min_balance', '0'], ['prediction_min_voters', '0'], ['prediction_min_odds', '1'],
+for (const [key, value] of [['prediction_max_pool_percent', '10'], ['prediction_min_balance', '0'], ['prediction_min_voters', '0'], ['prediction_min_odds', '1'],
         ['prediction_timing', 'before_close'], ['prediction_delay_seconds', '6'], ['prediction_timer_percent', '50'],
         ['prediction_fixed_option', '1']]) assert.equal(control(key).value, value, key);
 renderPointsSettings({prediction_min_odds: 2.5, prediction_timing: 'percent', prediction_fixed_option: 4});
@@ -329,6 +332,7 @@ assert.equal(control('prediction_max_points').value, '1000', 'a wrong type falls
     ("prediction_percent", "250", 100), ("prediction_percent", "0", 1), ("prediction_percent", "-7", 1),
     ("prediction_percent", "12.9", 12), ("prediction_max_points", "5", 10), ("prediction_max_points", "9999999", 250000),
     ("prediction_max_points", "2500", 2500), ("prediction_max_points", "1e3", 1000 + 0),
+    ("prediction_max_pool_percent", "150", 100), ("prediction_max_pool_percent", "-3", 0),
     ("prediction_min_balance", "-5", 0), ("prediction_min_balance", "99999999", 10_000_000),
     ("prediction_min_balance", "300", 300), ("prediction_min_voters", "2000000", 1_000_000),
     ("prediction_min_voters", "7.9", 7), ("prediction_delay_seconds", "-1", 0), ("prediction_delay_seconds", "4000", 3600),

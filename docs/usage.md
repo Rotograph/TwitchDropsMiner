@@ -476,12 +476,21 @@ Twitch credits points and drops for two watches at a time is unknown.
     balance is below it. `prediction_min_voters` (0 to 1000000, default 0) skips unless at
     least that many users voted over all outcomes. `prediction_min_odds` (1 to 100,
     default 1, two decimals) skips unless the chosen outcome pays at least that many
-    points per point staked, which is all points divided by the points of the chosen
-    outcome. An outcome without points counts as infinite odds; when no outcome has
-    points the odds are unknown and the bet is skipped. The filters use the vote counts
-    seen last, when the bet is due.
+    points per point staked. The odds count TDM's own stake: all points plus the stake,
+    divided by the chosen outcome's points plus the stake, because a bet lowers its own
+    payout (in a small pool it can halve it). The filters use the vote counts seen last,
+    when the bet is due.
   - The stake is `prediction_percent` (default 5) of the channel's balance, rounded
     down, at most `prediction_max_points` (default 1000) and never more than the balance.
+    `prediction_max_pool_percent` (0 to 100, default 10) also caps it at that percent of
+    the points already on the chosen outcome; a capped stake below 10 points skips the
+    bet. Predictions pay out the whole pool to the winners with no house edge, so no
+    strategy has a built-in gain, and a bet lowers its own payout: with the outcome
+    priced by its share of the points, the expected loss per bet is at most the stake
+    times its share of that outcome's pool (less for a favourite). The cap keeps that share small in small
+    pools; it does not make betting profitable. With `after_open` timing the pool is
+    still small when the bet is due, so the cap skips most bets; 0 turns it off. The
+    History tab's Prediction row shows what bets won or lost per channel.
     No bet is placed below 10 points, with an unknown balance, or when the prediction is
     no longer open, or when Twitch sent a prediction without a usable start time or
     length. Each such skip and each result (won, lost, refunded) goes to the channel

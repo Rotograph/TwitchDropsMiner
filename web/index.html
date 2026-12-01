@@ -284,8 +284,8 @@
                         <p id="points-status" class="points-status" role="status"></p>
                     </div>
                     <div class="points-actions">
-                        <button type="button" id="points-open-settings" class="secondary-btn points-action-btn"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6.8 1h2.4l.4 1.9 1.2.5 1.6-1.1 1.7 1.7-1.1 1.6.5 1.2 1.9.4v2.4l-1.9.4-.5 1.2 1.1 1.6-1.7 1.7-1.6-1.1-1.2.5-.4 1.9H6.8l-.4-1.9-1.2-.5-1.6 1.1-1.7-1.7 1.1-1.6-.5-1.2L1 9.2V6.8l1.9-.4.5-1.2-1.1-1.6 1.7-1.7 1.6 1.1 1.2-.5zM8 5.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5z" fill-rule="evenodd"/></svg><span class="points-action-label">Settings › Points</span></button>
-                        <button type="button" id="points-open-history" class="secondary-btn points-action-btn"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="1" y="9" width="3" height="6" rx="0.5"/><rect x="6.5" y="5" width="3" height="10" rx="0.5"/><rect x="12" y="1" width="3" height="14" rx="0.5"/></svg><span class="points-action-label">History › Channel points</span></button>
+                        <button type="button" id="points-open-settings" class="secondary-btn points-action-btn"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6.8 1h2.4l.4 1.9 1.2.5 1.6-1.1 1.7 1.7-1.1 1.6.5 1.2 1.9.4v2.4l-1.9.4-.5 1.2 1.1 1.6-1.7 1.7-1.6-1.1-1.2.5-.4 1.9H6.8l-.4-1.9-1.2-.5-1.6 1.1-1.7-1.7 1.1-1.6-.5-1.2L1 9.2V6.8l1.9-.4.5-1.2-1.1-1.6 1.7-1.7 1.6 1.1 1.2-.5zM8 5.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5z" fill-rule="evenodd"/></svg><span class="points-action-label">Settings &gt; Points</span></button>
+                        <button type="button" id="points-open-history" class="secondary-btn points-action-btn"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="1" y="9" width="3" height="6" rx="0.5"/><rect x="6.5" y="5" width="3" height="10" rx="0.5"/><rect x="12" y="1" width="3" height="14" rx="0.5"/></svg><span class="points-action-label">History &gt; Channel points</span></button>
                         <button type="button" id="points-pause-btn" class="secondary-btn points-action-btn">Pause channel points</button>
                     </div>
                     <p id="points-pause-error" class="help-text" role="alert" hidden></p>
@@ -598,6 +598,14 @@
                                 </div>
                                 <div class="points-field">
                                     <label>
+                                        <span data-points-text="prediction_max_pool_percent">Largest share of the outcome's pool (%)</span>
+                                        <input type="number" id="points-setting-prediction_max_pool_percent" data-points-setting="prediction_max_pool_percent" min="0" max="100" step="1" inputmode="numeric" aria-describedby="points-setting-prediction_max_pool_percent-help" />
+                                    </label>
+                                    <p id="points-setting-prediction_max_pool_percent-help" class="help-text" data-points-text="prediction_max_pool_percent_help">Stake at most this percent of the points already on the chosen outcome, from 0 to 100, because a large stake in a small pool lowers your own payout. A capped stake below 10 points is skipped. 0 turns the cap off.</p>
+                                    <p id="points-setting-prediction_max_pool_percent-error" class="help-text" role="alert" hidden></p>
+                                </div>
+                                <div class="points-field">
+                                    <label>
                                         <span data-points-text="prediction_min_balance">Lowest balance to bet</span>
                                         <input type="number" id="points-setting-prediction_min_balance" data-points-setting="prediction_min_balance" min="0" max="10000000" step="1" inputmode="numeric" aria-describedby="points-setting-prediction_min_balance-help" />
                                     </label>
@@ -617,7 +625,7 @@
                                         <span data-points-text="prediction_min_odds">Lowest odds to bet</span>
                                         <input type="number" id="points-setting-prediction_min_odds" data-points-setting="prediction_min_odds" min="1" max="100" step="0.01" inputmode="decimal" aria-describedby="points-setting-prediction_min_odds-help" />
                                     </label>
-                                    <p id="points-setting-prediction_min_odds-help" class="help-text" data-points-text="prediction_min_odds_help">No bet unless the chosen outcome pays at least this many points per point staked (all points divided by its points), from 1 to 100. An outcome without points counts as infinite odds; with no points at all the odds are unknown and the bet is skipped. 1 turns the check off.</p>
+                                    <p id="points-setting-prediction_min_odds-help" class="help-text" data-points-text="prediction_min_odds_help">No bet unless the chosen outcome pays at least this many points per point staked, from 1 to 100. The odds count TDM's own stake: all points plus the stake, divided by the outcome's points plus the stake, so a large stake in a small pool lowers them. 1 turns the check off.</p>
                                     <p id="points-setting-prediction_min_odds-error" class="help-text" role="alert" hidden></p>
                                 </div>
                                 <div class="points-field points-field-wide">
