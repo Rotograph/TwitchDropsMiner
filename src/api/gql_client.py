@@ -15,6 +15,8 @@ from functools import lru_cache
 from itertools import chain
 from typing import TYPE_CHECKING, overload
 
+import aiohttp
+
 from src.config.constants import GQLOperation, GQLRawQuery, gql_dispatch_guard
 from src.exceptions import GQLException, GQLServerError
 from src.utils import ExponentialBackoff, RateLimiter
@@ -130,7 +132,12 @@ class GQLClient:
                         loads=loads,
                         headers=auth_state.headers(user_agent=self._client_type.USER_AGENT, gql=True),
                     ) as response:
-                        response_json = await response.json(loads=loads)
+                        try:
+                            response_json = await response.json(loads=loads)
+                        except (aiohttp.ContentTypeError, ValueError):
+                            # An HTML error page or a cut-off body: a failed request, not a crash.
+                            # A mutation sent once may have run: only a plain GQLException is a refusal.
+                            raise GQLServerError(f"Unreadable GraphQL response (HTTP {response.status})") from None
 
             if not private:
                 gql_logger.debug("GQL Response: %s", response_json)

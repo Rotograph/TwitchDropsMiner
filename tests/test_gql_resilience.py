@@ -5,7 +5,7 @@ import json
 from collections import deque
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, Mock, patch
 
 import aiohttp
 import pytest
@@ -20,11 +20,13 @@ from src.diagnostics import Diagnostics
 from src.exceptions import ExitRequest, GQLException, RequestException
 from src.services.inventory_service import INVENTORY_RETRY_DELAY, InventoryService
 from tests.test_auto_claim import _campaign_payload
-from tests.test_watched_channel_recovery import _channel, _reloading_miner, _run
+from tests.test_drop_claim_correctness import _campaign, _drop
+from tests.test_watched_channel_recovery import LIVE, _channel, _reloading_miner, _run
 
 
 SERVICE_ERROR = {"errors": [{"message": "service error"}]}  # no "extensions" key
 OK = {"data": {"ok": True}}
+CLAIM = GQL_OPERATIONS["ClaimDrop"]["operationName"]
 
 
 def _gql(responses):
@@ -303,6 +305,63 @@ async def test_bad_inventory_response_returns_control_to_maintenance(reply):
     assert browser.gql.await_count == 1
 
 
+@asynccontextmanager
+async def _http_gql(body, content_type):
+    """A GQL client that reads real HTTP responses with this body, and their count."""
+    reply_count = Mock()
+
+    async def reply(request):
+        reply_count()
+        return web.Response(status=403, body=body, content_type=content_type)
+
+    app = web.Application()
+    app.router.add_post("/gql", reply)
+    auth = SimpleNamespace(validate=AsyncMock(return_value=SimpleNamespace(
+        browser_active=False, headers=lambda **kwargs: {},
+    )))
+    async with TestServer(app) as server, aiohttp.ClientSession() as session:
+        http = SimpleNamespace(request=lambda *args, **kwargs: session.post(server.make_url("/gql")))
+        yield GQLClient(http, auth, ClientType.WEB), reply_count
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("body, content_type", [
+    (b"<html>Forbidden</html>", "text/html"), (b"<html>", "application/json"),
+    (b'{"data": ', "application/json"), (b'{"data": "\xff"}', "application/json"),
+    (b"", "application/json"),
+])
+async def test_unreadable_reply_is_a_failed_request(body, content_type):
+    async with _http_gql(body, content_type) as (client, reply_count):
+        with pytest.raises(GQLException):
+            await client.request(GQL_OPERATIONS["Inventory"])
+    reply_count.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_unreadable_claim_reply_does_not_stop_the_miner(tmp_path, monkeypatch):
+    client, watched = _reloading_miner(
+        tmp_path, monkeypatch, discovered=[1], stream_status=[LIVE],
+    )
+    campaign = _campaign(client, _drop("a", minutes=60, instance="from-twitch"), _drop("b"))
+    client.inventory, client._drops = [campaign], dict(campaign.timed_drops)
+    vars(client.settings).update(
+        games_to_watch=[campaign.game.name], priority_list_only=True, reward_priority=[],
+        mining_benefits={"DIRECT_ENTITLEMENT": True}, drop_name_blacklist=[],
+        allow_unlinked_campaigns=False, proxy="",
+    )
+    client._campaign_alerts = MagicMock()
+    client._state = State.GAMES_UPDATE
+    async with _http_gql(b"<html>Forbidden</html>", "text/html") as (gql, reply_count):
+        async def request(ops):
+            return await gql.request(ops) if ops["operationName"] == CLAIM else LIVE
+
+        client.gql_request = request
+        await _run(client)
+    reply_count.assert_called_once()
+    assert not campaign.timed_drops["a"].is_claimed
+    assert client.watching_channel.get_with_default(None).id == watched.id
+
+
 @pytest.mark.asyncio
 async def test_no_increase_to_mutation_retry_budget():
     claim = GQL_OPERATIONS["ClaimDrop"].with_variables({"input": {"dropInstanceID": "id"}})
@@ -320,8 +379,6 @@ async def test_no_increase_to_mutation_retry_budget():
 @pytest.mark.asyncio
 @pytest.mark.parametrize("error", [GQLException("502: Bad Gateway"), SessionError("REQUEST")])
 async def test_outage_at_campaign_boundary_keeps_other_channels(tmp_path, monkeypatch, error):
-    from tests.test_watched_channel_recovery import LIVE
-
     client, watched = _reloading_miner(tmp_path, monkeypatch, discovered=[], stream_status=[LIVE])
     acl = _channel(client, 3)
     acl._stream = None
@@ -410,12 +467,12 @@ async def test_identical_retry_body_is_recorded_without_the_callers_changes(tmp_
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("body,content_type,expected", [
-    (b'{"data": {"id": "1"}}', "text/html", aiohttp.ContentTypeError),
+    (b'{"data": {"id": "1"}}', "text/html", GQLException),
     ('{"data": {"id": "Zoë"}}'.encode(), "application/json; charset=iso-8859-1", {"data": {"id": "Zo\u00c3\u00ab"}}),
-    (b'\xef\xbb\xbf{"data": {"id": "1"}}', "application/json", json.JSONDecodeError),
-    ('{"data": {"id": "1"}}'.encode("utf-16"), "application/json", UnicodeDecodeError),
-    (b'{"data": ', "application/json", json.JSONDecodeError),
-    (b'{"data": "\xff"}', "application/json", UnicodeDecodeError),
+    (b'\xef\xbb\xbf{"data": {"id": "1"}}', "application/json", GQLException),
+    ('{"data": {"id": "1"}}'.encode("utf-16"), "application/json", GQLException),
+    (b'{"data": ', "application/json", GQLException),
+    (b'{"data": "\xff"}', "application/json", GQLException),
     (b'{"data": {"id": "1"}}\x0b', "application/json", {"data": {"id": "1"}}),
     (b"", "application/json", GQLException),
 ], ids=["content-type", "charset", "bom", "utf-16", "malformed", "invalid-utf-8", "vertical-tab", "empty"])
@@ -437,11 +494,12 @@ async def test_recorder_and_caller_keep_their_own_decoding_rules(tmp_path, body,
 
 @pytest.mark.asyncio
 async def test_undecodable_single_attempt_reply_stays_unconfirmed_and_recorded(tmp_path):
-    """Invariant: a decoding failure inside the shared path keeps the transport's error type."""
+    """Invariant: an unreadable reply is no refusal, so a bet may still have been placed."""
     claim = GQL_OPERATIONS["ClaimDrop"].with_variables({"input": {"dropInstanceID": "id"}})
     claim.single_attempt = True
     async with _gql_over_http(tmp_path, b"{invalid") as (client, diagnostics):
-        with pytest.raises(RequestException):
+        with pytest.raises(RequestException) as error:
             await client.request(claim)
+        assert error.type is not GQLException  # Predictions read a plain one as Twitch's refusal.
         (entry,) = diagnostics.apis.values()
         assert entry["count"] == 1 and entry["samples"][0]["response"] is None

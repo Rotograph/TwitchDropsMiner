@@ -549,7 +549,11 @@ lang/                # Translation JSON files (20 languages)
   otherwise a re-plan or channel update in between ends Manual Mode and switches
   channel. The confirmed claim then requests the games
   update, not the completion. When the claim after a claim event fails, reload
-  inventory, which retries the claim, instead of resuming watching.
+  inventory, which retries the claim, instead of resuming watching. If Twitch refuses
+  that retry, the drop and the drops behind it stop counting as earnable or wanted
+  (`claim_refused`) until a later claim succeeds or inventory reloads. A re-plan before the
+  reload (`claim_reload_due`) and a claim that is running or in `uncertain_at` are not a
+  refusal; a GraphQL error or unreadable reply is.
   See `tests/test_drop_claim_correctness.py`.
 - Auto-claim defaults on. Resolve the campaign override first, then the game
   override, then the global setting. An explicit false overrides true. Key
@@ -1134,6 +1138,9 @@ missing artwork) and `REWARD_CHANNELS_QUERY` (only for named channels not resolv
 Keep artwork separate from progress and catalog reads. Match by campaign, group and
 reward ID; prefer public Twitch CDN thumbnails, then banners, then campaign images.
 Artwork failures must not remove campaigns. These operations have no persisted hashes.
+
+A reply that is not JSON raises `GQLServerError`, a `GQLException`. Callers handle it as one
+failed request, never as Twitch's refusal or as one bad entry of a batch; it must not reach `Twitch.run()`, which would end the miner.
 
 Regular inventory reads are all-or-nothing. A failed required read or details batch
 keeps the last complete snapshot and healthy channel, or waits in IDLE on first load.

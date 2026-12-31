@@ -30,7 +30,7 @@ from src.config import (
     State,
 )
 from src.config.settings import ChannelOptionSettings
-from src.exceptions import ExitRequest, GQLException, MinerException, RequestInvalid
+from src.exceptions import ExitRequest, GQLException, GQLServerError, MinerException, RequestInvalid
 from src.i18n import _
 from src.models.channel import DROPS_READ_TIMEOUT, READ_ERRORS, STREAM_CHECK_TIMEOUT, Channel
 from src.services.bet_log import BetLog
@@ -1406,6 +1406,8 @@ class IdleWatchService:
         """Answers for a batch, in order; a GQL error in a batch is narrowed to the entries that cause it (None)."""
         try:
             response = await self._twitch.gql_request(ops)
+        except GQLServerError:
+            raise  # an unreadable reply is no answer about any entry: the whole request failed
         except GQLException:
             # gql_request raises for the whole batch when one answer has an unrecognised error
             if len(ops) == 1:
@@ -1414,6 +1416,8 @@ class IdleWatchService:
             for op in ops:
                 try:
                     answers.extend(await self._send_split([op]))
+                except GQLServerError:
+                    raise
                 except GQLException:
                     answers.append(None)  # the caller logs the skip
             return answers
