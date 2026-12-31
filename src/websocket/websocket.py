@@ -157,17 +157,6 @@ class Websocket:
                 self.topics.clear()
                 self._topics_changed.set()
 
-    def stop_nowait(self, *, remove: bool = False):
-        """
-        Stop the websocket connection without waiting.
-
-        Args:
-            remove: If True, clear topics and remove from GUI
-        """
-        if remove:
-            self.retire()
-        asyncio.create_task(self.stop(remove=remove))
-
     async def _backoff_connect(self, ws_url: str, **kwargs):
         """
         Connect to websocket with exponential backoff retry logic.

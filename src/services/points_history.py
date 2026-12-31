@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import copy
 import json
 import logging
 import time
@@ -65,7 +64,8 @@ class PointsHistory:
         # the file exists but is unusable: it is never written, recording continues in memory
         self._load_failed = False
         self._load()
-        self._saved = copy.deepcopy(self._payload())
+        # the account and revision the file holds
+        self._saved: tuple[int | None, int] = (self.account, self.revision)
         self._save_failed = False
         self._tried_at: float | None = None
 
@@ -233,20 +233,20 @@ class PointsHistory:
             self.revision += 1
         if self._load_failed or self._path is None or self.account is None:
             return False
-        payload = self._payload()
-        if payload == self._saved:
+        state = (self.account, self.revision)
+        if state == self._saved:
             return True
         now = self._monotonic()
         if not force and self._tried_at is not None and now - self._tried_at < SAVE_INTERVAL_SECONDS:
             return False
         self._tried_at = now
         try:
-            json_save(self._path, payload)
+            json_save(self._path, self._payload())
         except OSError as exc:
             # once per failing streak: a later tick tries again
             if not self._save_failed:
                 logger.warning("Points history could not be saved (%s)", type(exc).__name__)
             self._save_failed = True
             return False
-        self._saved, self._save_failed = copy.deepcopy(payload), False
+        self._saved, self._save_failed = state, False
         return True

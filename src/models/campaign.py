@@ -82,11 +82,7 @@ class DropsCampaign:
 
     def _drop_ignore_evaluation(self) -> DropIgnoreEvaluation:
         """Return a policy result cached against keywords and claim state."""
-        keywords = tuple(
-            DropIgnorePolicy.normalize_keywords(
-                getattr(self._twitch.settings, "drop_name_blacklist", [])
-            )
-        )
+        keywords = tuple(getattr(self._twitch.settings, "drop_name_blacklist", []))
         claimed_state = tuple((drop.id, drop.is_claimed) for drop in self.drops)
         cache_key = (keywords, claimed_state)
         if cache_key != self._drop_ignore_cache_key or self._drop_ignore_cache is None:
@@ -261,10 +257,6 @@ class DropsCampaign:
             and self.eligible  # account is eligible
             and self.active  # campaign is active (and valid)
         )
-
-    def get_drop(self, drop_id: str) -> TimedDrop | None:
-        """Get a specific drop by ID from this campaign."""
-        return self.timed_drops.get(drop_id)
 
     def preconditions_chain(self) -> set[str]:
         """Return prerequisite IDs that still participate in mineable branches."""

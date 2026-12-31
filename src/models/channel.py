@@ -351,13 +351,6 @@ class Channel:
         return URLType(f"{ClientType.WEB.CLIENT_URL}/{self._login}")
 
     @property
-    def iid(self) -> str:
-        """
-        Returns a string to be used as ID/key of the columns inside channel list.
-        """
-        return str(self.id)
-
-    @property
     def online(self) -> bool:
         """
         Returns True if the streamer is online and is currently streaming, False otherwise.
@@ -370,15 +363,6 @@ class Channel:
         Returns True if the streamer is offline and isn't about to come online, False otherwise.
         """
         return self._stream is None and self._pending_stream_up is None
-
-    @property
-    def pending_online(self) -> bool:
-        """
-        Returns True if the streamer is about to go online (most likely), False otherwise.
-        This is because 'stream-up' event is received way before
-        stream information becomes available.
-        """
-        return self._stream is None and self._pending_stream_up is not None
 
     @property
     def game(self) -> Game | None:

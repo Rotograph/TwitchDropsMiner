@@ -231,7 +231,6 @@ socket.on('initial_state', (data) => {
         data.campaigns.forEach(camp => {
             state.campaigns[camp.id] = camp;
         });
-        renderInventory();
     }
 
     // Batch update console logs
@@ -317,6 +316,10 @@ socket.on('channel_update', (data) => {
     updateChannel(data);
 });
 
+socket.on('channel_viewers', (data) => {
+    updateViewers(data);
+});
+
 socket.on('channel_remove', (data) => {
     removeChannel(data.id);
 });
@@ -378,18 +381,6 @@ socket.on('session_status', (data) => {
 
 socket.on('settings_updated', (data) => {
     updateSettingsUI(data, true);
-});
-
-socket.on('games_available', (data) => {
-    state.availableGames = data.games;
-});
-
-socket.on('theme_change', (data) => {
-    if (data.dark_mode) {
-        document.body.classList.add('dark-mode');
-    } else {
-        document.body.classList.remove('dark-mode');
-    }
 });
 
 socket.on('notification', (data) => {
@@ -480,6 +471,13 @@ setInterval(() => {
 
 function updateChannel(channelData) {
     state.channels[channelData.id] = channelData;
+    renderChannels();
+}
+
+function updateViewers(viewers) {
+    for (const [id, count] of Object.entries(viewers)) {
+        if (state.channels[id]) state.channels[id].viewers = count;
+    }
     renderChannels();
 }
 
@@ -852,22 +850,10 @@ function campaignMatchesFilters(campaign, filters) {
         filters.show_benefit_emote && filters.show_benefit_other;
 
     if (!allBenefitsEnabled && campaign.drops) {
-        let benefitMatch = false;
-        for (const drop of campaign.drops) {
-            if (drop.benefits && drop.benefits.length > 0) {
-                for (const benefit of drop.benefits) {
-                    const benefitType = (benefit.type || '').toUpperCase();
-                    // Map filter checkboxes to actual API benefit types
-                    if (filters.show_benefit_item && benefitType === 'DIRECT_ENTITLEMENT') benefitMatch = true;
-                    if (filters.show_benefit_badge && benefitType === 'BADGE') benefitMatch = true;
-                    if (filters.show_benefit_emote && benefitType === 'EMOTE') benefitMatch = true;
-                    if (filters.show_benefit_other && benefitType === 'UNKNOWN') benefitMatch = true;
-                }
-            }
-        }
-        if (!benefitMatch) {
-            return false;
-        }
+        // Map filter checkboxes to actual API benefit types
+        const shown = { DIRECT_ENTITLEMENT: filters.show_benefit_item, BADGE: filters.show_benefit_badge,
+            EMOTE: filters.show_benefit_emote, UNKNOWN: filters.show_benefit_other };
+        if (!campaign.drops.some(drop => drop.benefits?.some(benefit => shown[(benefit.type || '').toUpperCase()]))) return false;
     }
 
 
@@ -876,33 +862,22 @@ function campaignMatchesFilters(campaign, filters) {
 
 
 function onInventoryFilterChange() {
-    // Save filter state to settings and re-render inventory
+    // Saving also re-renders the inventory
     saveSettings();
-    renderInventory();
 }
 
 function clearInventoryFilters() {
-    // Uncheck all filter checkboxes
-    document.getElementById('filter-active').checked = false;
+    // The status filters show all when unchecked, the reward types when checked
+    for (const name of ['active', 'upcoming', 'expired', 'finished']) document.getElementById(`filter-${name}`).checked = false;
+    for (const name of ['item', 'badge', 'emote', 'other']) document.getElementById(`filter-benefit-${name}`).checked = true;
     document.getElementById('filter-link-status').value = 'all';
-    document.getElementById('filter-upcoming').checked = false;
-    document.getElementById('filter-expired').checked = false;
-    document.getElementById('filter-finished').checked = false;
     document.getElementById('inventory-game-search').value = '';
-
-    // Reset benefit type filters to checked (show all)
-    if (document.getElementById('filter-benefit-item')) document.getElementById('filter-benefit-item').checked = true;
-    if (document.getElementById('filter-benefit-badge')) document.getElementById('filter-benefit-badge').checked = true;
-    if (document.getElementById('filter-benefit-emote')) document.getElementById('filter-benefit-emote').checked = true;
-    if (document.getElementById('filter-benefit-other')) document.getElementById('filter-benefit-other').checked = true;
 
     // Clear selected games
     selectedInventoryGames = [];
     updateGameTagsDisplay();
 
-    // Save and re-render
     saveSettings();
-    renderInventory();
 }
 
 
@@ -987,7 +962,6 @@ function toggleGameSelection(gameName) {
     updateGameTagsDisplay();
     renderGameDropdown(document.getElementById('inventory-game-search').value);
     saveSettings();
-    renderInventory();
 }
 
 function removeGameTag(gameName) {
@@ -997,7 +971,6 @@ function removeGameTag(gameName) {
         updateGameTagsDisplay();
         renderGameDropdown(document.getElementById('inventory-game-search').value);
         saveSettings();
-        renderInventory();
     }
 }
 
@@ -1155,17 +1128,17 @@ function queueSettingsWrite(settings, appendGame = null) {
     const edit = { before: [...gameWatchWrites.draft],
         after: [...(settings.games_to_watch || gameWatchWrites.draft)], append: appendGame };
     gameWatchWrites.pending.push(edit);
-    const refresh = () => {
+    const refresh = edited => {
         gameWatchWrites.draft = gameWatchWrites.pending.reduce(
             (games, pending) => applyGameWatchEdit(pending, games), gameWatchWrites.confirmed);
-        if (JSON.stringify(state.settings.games_to_watch) !== JSON.stringify(gameWatchWrites.draft)) {
-            state.settings.games_to_watch = [...gameWatchWrites.draft];
-        }
+        const changed = JSON.stringify(state.settings.games_to_watch) !== JSON.stringify(gameWatchWrites.draft);
+        if (!edited && !changed) return; // the edit itself is already shown
+        if (changed) state.settings.games_to_watch = [...gameWatchWrites.draft];
         renderGamesToWatch();
         renderChannels();
         renderInventory();
     };
-    refresh();
+    refresh(true);
     const operation = gameWatchWrites.tail.then(async () => {
         try {
             const games = applyGameWatchEdit(edit, gameWatchWrites.confirmed);
@@ -1782,10 +1755,10 @@ function updateSettingsUI(settings, authoritative = false, changedFields = []) {
         updateGameTagsDisplay();
 
         // Restore benefit type filters (default to true if not set)
-        if (document.getElementById('filter-benefit-item')) document.getElementById('filter-benefit-item').checked = settings.inventory_filters.show_benefit_item !== false;
-        if (document.getElementById('filter-benefit-badge')) document.getElementById('filter-benefit-badge').checked = settings.inventory_filters.show_benefit_badge !== false;
-        if (document.getElementById('filter-benefit-emote')) document.getElementById('filter-benefit-emote').checked = settings.inventory_filters.show_benefit_emote !== false;
-        if (document.getElementById('filter-benefit-other')) document.getElementById('filter-benefit-other').checked = settings.inventory_filters.show_benefit_other !== false;
+        for (const name of ['item', 'badge', 'emote', 'other']) {
+            const input = document.getElementById(`filter-benefit-${name}`);
+            if (input) input.checked = settings.inventory_filters[`show_benefit_${name}`] !== false;
+        }
     }
 
     // Reward types: mined checkboxes and optional preferred order
@@ -1894,8 +1867,6 @@ function selectLinkedGames() {
     if (newGames.length === 0) return;
 
     state.settings.games_to_watch = [...existing, ...newGames];
-    renderGamesToWatch();
-    renderChannels();
     saveSettings();
 }
 
@@ -2110,13 +2081,6 @@ function handleDragEnd(e) {
 
     state.settings.games_to_watch = newOrder;
 
-    // Re-render to update priority numbers
-    renderSelectedGames(newOrder);
-
-    // Re-render channels list to apply updated filter
-    renderChannels();
-
-    // Save settings
     saveSettings();
 }
 
@@ -2133,8 +2097,6 @@ function toggleGameWatch(gameName, checked) {
     }
 
     state.settings.games_to_watch = games;
-    renderGamesToWatch();
-    renderChannels();
     saveSettings();
 }
 
@@ -2151,8 +2113,6 @@ function changeGamePriority(gameName, newIndex) {
         games.splice(newIndex, 0, gameName);
 
         state.settings.games_to_watch = games;
-        renderGamesToWatch();
-        renderChannels();
         saveSettings();
     }
 }
@@ -2163,8 +2123,6 @@ function removeGameFromWatch(gameName) {
     if (index > -1) {
         games.splice(index, 1);
         state.settings.games_to_watch = games;
-        renderGamesToWatch();
-        renderChannels();
         saveSettings();
     }
 }
@@ -2180,8 +2138,6 @@ function selectAllGames() {
     });
     
     state.settings.games_to_watch = [...existing, ...newGames];
-    renderGamesToWatch();
-    renderChannels();
     saveSettings();
 }
 
@@ -2195,8 +2151,6 @@ function deselectAllGames() {
     
     showConfirmModal(msg, () => {
         state.settings.games_to_watch = [];
-        renderGamesToWatch();
-        renderChannels();
         saveSettings();
     });
 }
@@ -2256,8 +2210,6 @@ function addGameFromSearch() {
 
         // Clear search and update UI
         searchInput.value = '';
-        renderGamesToWatch();
-        renderChannels();
         saveSettings();
     };
 
@@ -4527,11 +4479,7 @@ document.addEventListener('DOMContentLoaded', () => {
     // Settings - auto-save on change
     document.getElementById('dark-mode').addEventListener('change', (e) => {
         // Apply dark mode immediately for instant feedback
-        if (e.target.checked) {
-            document.body.classList.add('dark-mode');
-        } else {
-            document.body.classList.remove('dark-mode');
-        }
+        document.body.classList.toggle('dark-mode', Boolean(e.target.checked));
         // Then save settings
         saveSettings();
     });
@@ -4621,16 +4569,10 @@ document.addEventListener('DOMContentLoaded', () => {
     });
 
     // Inventory filters
-    document.getElementById('filter-active').addEventListener('change', onInventoryFilterChange);
-    document.getElementById('filter-link-status').addEventListener('change', onInventoryFilterChange);
-    document.getElementById('filter-upcoming').addEventListener('change', onInventoryFilterChange);
-    document.getElementById('filter-expired').addEventListener('change', onInventoryFilterChange);
-    document.getElementById('filter-finished').addEventListener('change', onInventoryFilterChange);
-    // Benefit type filters
-    document.getElementById('filter-benefit-item').addEventListener('change', onInventoryFilterChange);
-    document.getElementById('filter-benefit-badge').addEventListener('change', onInventoryFilterChange);
-    document.getElementById('filter-benefit-emote').addEventListener('change', onInventoryFilterChange);
-    document.getElementById('filter-benefit-other').addEventListener('change', onInventoryFilterChange);
+    for (const name of ['active', 'link-status', 'upcoming', 'expired', 'finished',
+        'benefit-item', 'benefit-badge', 'benefit-emote', 'benefit-other']) {
+        document.getElementById(`filter-${name}`).addEventListener('change', onInventoryFilterChange);
+    }
     document.getElementById('clear-filters-btn').addEventListener('click', clearInventoryFilters);
 
 
@@ -5169,13 +5111,14 @@ function renderHistoryPagination() {
     const totalPages = Math.ceil(historyAllEntries.length / HISTORY_PAGE_SIZE);
     if (totalPages <= 1) return;
 
+    const goTo = page => () => {
+        historyCurrentPage = page;
+        renderHistoryPage(page);
+        renderHistoryPagination();
+        scrollHistoryToTable();
+    };
     if (historyCurrentPage > 0) {
-        container.appendChild(makeHistoryPageBtn(historyText('previous'), () => {
-            historyCurrentPage--;
-            renderHistoryPage(historyCurrentPage);
-            renderHistoryPagination();
-            scrollHistoryToTable();
-        }));
+        container.appendChild(makeHistoryPageBtn(historyText('previous'), goTo(historyCurrentPage - 1)));
     }
 
     historyPageRange(historyCurrentPage, totalPages).forEach((p) => {
@@ -5185,12 +5128,7 @@ function renderHistoryPagination() {
             span.style.padding = '5px 8px';
             container.appendChild(span);
         } else {
-            const btn = makeHistoryPageBtn(String(p + 1), () => {
-                historyCurrentPage = p;
-                renderHistoryPage(historyCurrentPage);
-                renderHistoryPagination();
-                scrollHistoryToTable();
-            });
+            const btn = makeHistoryPageBtn(String(p + 1), goTo(p));
             if (p === historyCurrentPage) {
                 btn.style.background = 'var(--accent,#7287fd)';
                 btn.style.color = '#fff';
@@ -5200,12 +5138,7 @@ function renderHistoryPagination() {
     });
 
     if (historyCurrentPage < totalPages - 1) {
-        container.appendChild(makeHistoryPageBtn(historyText('next'), () => {
-            historyCurrentPage++;
-            renderHistoryPage(historyCurrentPage);
-            renderHistoryPagination();
-            scrollHistoryToTable();
-        }));
+        container.appendChild(makeHistoryPageBtn(historyText('next'), goTo(historyCurrentPage + 1)));
     }
 }
 
@@ -5280,46 +5213,19 @@ function renderHistoryStats(data) {
     const totalEl = document.getElementById('stats-total');
     if (totalEl) totalEl.textContent = data.total_drops;
 
-    const gameEl = document.getElementById('stats-by-game');
-    if (gameEl) {
-        while (gameEl.firstChild) gameEl.removeChild(gameEl.firstChild);
-
-        const label = makeElement('div', {
-            style: 'font-size:0.75rem; color:var(--text-muted,#888); margin-bottom:6px; text-transform:uppercase; letter-spacing:0.05em;'
-        }, historyText('by_game'));
-        gameEl.appendChild(label);
-
-        Object.entries(data.by_game || {}).slice(0, 10).forEach(([game, count]) => {
-            const row = makeElement('div', {
+    const lists = {'stats-by-game': ['by_game', Object.entries(data.by_game || {}).slice(0, 10)],
+        'stats-by-month': ['by_month', Object.entries(data.by_month || {}).reverse().slice(0, 6)]};
+    for (const [id, [title, rows]] of Object.entries(lists)) {
+        document.getElementById(id)?.replaceChildren(
+            makeElement('div', {
+                style: 'font-size:0.75rem; color:var(--text-muted,#888); margin-bottom:6px; text-transform:uppercase; letter-spacing:0.05em;'
+            }, historyText(title)),
+            ...rows.map(([name, count]) => makeElement('div', {
                 style: 'display:flex; justify-content:space-between; gap:16px; padding:2px 0;'
-            });
-            row.appendChild(makeElement('span', {}, game));
-            row.appendChild(makeElement('span', {
-                style: 'font-weight:700; color:var(--accent,#7287fd)'
-            }, count));
-            gameEl.appendChild(row);
-        });
-    }
-
-    const monthEl = document.getElementById('stats-by-month');
-    if (monthEl) {
-        while (monthEl.firstChild) monthEl.removeChild(monthEl.firstChild);
-
-        const label = makeElement('div', {
-            style: 'font-size:0.75rem; color:var(--text-muted,#888); margin-bottom:6px; text-transform:uppercase; letter-spacing:0.05em;'
-        }, historyText('by_month'));
-        monthEl.appendChild(label);
-
-        Object.entries(data.by_month || {}).reverse().slice(0, 6).forEach(([month, count]) => {
-            const row = makeElement('div', {
-                style: 'display:flex; justify-content:space-between; gap:16px; padding:2px 0;'
-            });
-            row.appendChild(makeElement('span', {}, month));
-            row.appendChild(makeElement('span', {
-                style: 'font-weight:700; color:var(--accent,#7287fd)'
-            }, count));
-            monthEl.appendChild(row);
-        });
+            }, null, row => {
+                row.appendChild(makeElement('span', {}, name));
+                row.appendChild(makeElement('span', { style: 'font-weight:700; color:var(--accent,#7287fd)' }, count));
+            })));
     }
 }
 

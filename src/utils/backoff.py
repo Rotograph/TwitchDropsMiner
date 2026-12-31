@@ -58,11 +58,6 @@ class ExponentialBackoff:
             self.variance_min = 1 - variance
             self.variance_max = 1 + variance
 
-    @property
-    def exp(self) -> int:
-        """Current exponent value (steps - 1, minimum 0)."""
-        return max(0, self.steps - 1)
-
     def __iter__(self) -> abc.Iterator[float]:
         return self
 

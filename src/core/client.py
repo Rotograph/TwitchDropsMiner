@@ -5,7 +5,6 @@ import logging
 from collections import OrderedDict, abc, deque
 from contextlib import asynccontextmanager, suppress
 from datetime import UTC, datetime, timedelta
-from functools import partial
 from time import monotonic, time
 from typing import TYPE_CHECKING, Any, Final, Literal, overload
 from uuid import uuid4
@@ -448,10 +447,6 @@ class Twitch:
         ):
             # change_state, not a bare assignment: leaving IDLE must stop idle watching
             self.change_state(State.INVENTORY_FETCH)
-
-    def get_change_state_callable(self, state: State) -> abc.Callable[[], None]:
-        """Return a callable that changes state when invoked (deferred call for GUI usage)."""
-        return partial(self.change_state, state)
 
     def is_mining_time(self) -> bool:
         """Return whether mining may run now: not paused and inside the mining window."""

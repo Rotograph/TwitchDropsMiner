@@ -166,14 +166,6 @@ class WebGUIManager:
         """Discard a pending channel selection."""
         self._selected_channel_id = None
 
-    def apply_theme(self, dark_mode: bool):
-        """Apply UI theme (handled client-side in web mode).
-
-        Args:
-            dark_mode: Whether to use dark theme
-        """
-        track_task(self._broadcaster.emit("theme_change", {"dark_mode": dark_mode}))
-
     def broadcast_manual_mode_change(self, manual_mode_info: dict):
         """Broadcast manual mode status change to connected clients.
 

@@ -35,22 +35,7 @@ class CampaignProgressManager:
         self._current_drop = drop
         self._remaining_seconds = remaining_seconds
         if drop:
-            track_task(
-                self._broadcaster.emit(
-                    "drop_progress",
-                    {
-                        "drop_id": drop.id,
-                        "drop_name": drop.name,
-                        "campaign_name": drop.campaign.name,
-                        "campaign_id": drop.campaign.id,
-                        "game_name": drop.campaign.game.name,
-                        "current_minutes": drop.current_minutes,
-                        "required_minutes": drop.required_minutes,
-                        "progress": drop.progress,
-                        "remaining_seconds": remaining_seconds,
-                    },
-                )
-            )
+            track_task(self._broadcaster.emit("drop_progress", self.get_current_drop()))
 
     def finish_drop(self, drop: TimedDrop) -> bool:
         """Clear a finished drop, returning whether the watch can restart without hiding another."""

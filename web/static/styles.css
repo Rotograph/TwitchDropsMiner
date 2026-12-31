@@ -157,25 +157,11 @@ header h1 {
     box-shadow: 0 1px 2px rgba(0, 0, 0, 0.1);
 }
 
-.full-width {
-    width: 100%;
-}
-
 .help-text-inline {
     display: block;
     margin-top: 4px;
     color: var(--text-secondary);
     font-size: 12px;
-}
-
-.input-with-button {
-    display: flex;
-    gap: 8px;
-    align-items: center;
-}
-
-.input-with-button input {
-    flex: 1;
 }
 
 .secondary-btn {
@@ -421,50 +407,12 @@ header h1 {
     overflow-y: auto;
 }
 
-/* Game Group Header */
-.game-group-header {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    padding: 12px;
-    margin-bottom: 8px;
-    margin-top: 12px;
-    background: linear-gradient(135deg, var(--accent-color) 0%, rgba(145, 70, 255, 0.7) 100%);
-    border-radius: 8px;
-    color: white;
-    font-weight: bold;
-    position: sticky;
-    top: 0;
-    z-index: 10;
-    box-shadow: 0 2px 8px rgba(145, 70, 255, 0.3);
-}
-
-.game-group-header:first-child {
-    margin-top: 0;
-}
-
 .game-icon {
     width: 40px;
     height: 53px;
     border-radius: 4px;
     object-fit: cover;
     box-shadow: 0 2px 4px rgba(0, 0, 0, 0.3);
-}
-
-.game-group-info {
-    flex: 1;
-}
-
-.game-group-name {
-    font-size: 16px;
-    font-weight: bold;
-    margin-bottom: 2px;
-}
-
-.game-group-stats {
-    font-size: 12px;
-    opacity: 0.9;
-    font-weight: normal;
 }
 
 .channel-item {
@@ -925,11 +873,6 @@ header h1 {
     }
 }
 
-.campaign-header {
-    padding: 15px;
-    background: var(--bg-secondary);
-}
-
 .campaign-game {
     display: flex;
     align-items: center;
@@ -1014,13 +957,6 @@ header h1 {
     font-size: 12px;
     display: flex;
     justify-content: space-between;
-}
-
-.campaign-timing {
-    padding: 5px 15px 10px;
-    font-size: 11px;
-    color: var(--text-secondary);
-    font-style: italic;
 }
 
 .campaign-drops {
@@ -1397,41 +1333,6 @@ header h1 {
     resize: vertical;
 }
 
-.list-manager {
-    margin-top: 20px;
-}
-
-.game-list {
-    min-height: 100px;
-    max-height: 200px;
-    overflow-y: auto;
-    border: 1px solid var(--border-color);
-    border-radius: 4px;
-    padding: 10px;
-    margin-bottom: 10px;
-    background: var(--bg-secondary);
-}
-
-.game-item {
-    padding: 8px;
-    margin-bottom: 5px;
-    background: var(--bg-panel);
-    border-radius: 4px;
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-}
-
-.game-item button {
-    padding: 4px 8px;
-    background: var(--error-color);
-    color: white;
-    border: none;
-    border-radius: 3px;
-    cursor: pointer;
-    font-size: 12px;
-}
-
 .action-button {
     padding: 12px 24px;
     margin-right: 10px;
@@ -1768,50 +1669,6 @@ header h1 {
     background: rgba(255, 167, 38, 0.15);
     color: var(--warning-color);
     border: 1px solid rgba(255, 167, 38, 0.3);
-}
-
-/* Loading Overlay */
-.loading-overlay {
-    position: fixed;
-    top: 0;
-    left: 0;
-    width: 100%;
-    height: 100%;
-    background: rgba(0, 0, 0, 0.7);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    z-index: 9999;
-}
-
-.loading-content {
-    background: var(--bg-panel);
-    border-radius: 12px;
-    padding: 40px;
-    text-align: center;
-    box-shadow: 0 8px 32px rgba(0, 0, 0, 0.3);
-}
-
-.loading-spinner {
-    width: 50px;
-    height: 50px;
-    margin: 0 auto 20px;
-    border: 4px solid var(--border-color);
-    border-top-color: var(--accent-color);
-    border-radius: 50%;
-    animation: spin 1s linear infinite;
-}
-
-@keyframes spin {
-    to {
-        transform: rotate(360deg);
-    }
-}
-
-#loading-message {
-    font-size: 16px;
-    color: var(--text-primary);
-    margin-top: 10px;
 }
 
 /* Manual Mode Styles */
@@ -2696,32 +2553,6 @@ header h1 {
 
 .channels-list .empty-message {
     padding: 20px;
-}
-
-.game-group-header {
-    margin: 8px 0 4px;
-    padding: 8px;
-    gap: 10px;
-    background: var(--bg-panel);
-    color: var(--text-primary);
-    box-shadow: none;
-    border-radius: 8px;
-}
-
-.game-group-header .game-icon {
-    width: 28px;
-    height: 37px;
-    box-shadow: none;
-}
-
-.game-group-name {
-    font-size: 13px;
-}
-
-.game-group-stats {
-    color: var(--text-secondary);
-    opacity: 1;
-    font-size: 11px;
 }
 
 .channel-item {
