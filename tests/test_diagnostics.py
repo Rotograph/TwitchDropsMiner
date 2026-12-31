@@ -2,11 +2,14 @@
 
 import asyncio
 import copy
+import hashlib
+import hmac
 import importlib
 import io
 import json
 import logging
 import os
+import re
 import stat
 import threading
 import tracemalloc
@@ -173,6 +176,31 @@ def test_api_samples_are_per_operation_and_watch_traffic_does_not_displace_inven
     diagnostics.clear()
     assert not diagnostics.apis and not diagnostics.logs
     assert original != diagnostics.reference(CANARY)
+
+
+def test_references_are_the_keyed_hmac_of_the_value_and_change_with_the_key(tmp_path, monkeypatch):
+    """Invariant: the reused HMAC state gives the digests that a fresh HMAC would give."""
+    keys = iter([b"1" * 32, b"2" * 32])
+    monkeypatch.setattr("src.diagnostics.secrets.token_bytes", lambda size: next(keys))
+    diagnostics = Diagnostics(tmp_path)
+    for key in (b"1" * 32, b"2" * 32):
+        for value in (CANARY, "", 5, "Zoë\ud800" + "x" * 5000):
+            message = str(value)[:4096].encode("utf-8", errors="replace")
+            digest = hmac.new(key, message, hashlib.sha256).hexdigest()[:24]
+            assert diagnostics.reference(value) == "ref-" + digest
+            assert diagnostics.reference(value, field=True) == "field-" + digest
+        if key[:1] == b"1":
+            diagnostics.clear()
+
+
+def test_every_retained_field_name_gets_the_same_secret_check_as_an_unknown_name(tmp_path):
+    """Invariant: the precomputed answer for known names equals the pattern on their letters."""
+    diagnostics = Diagnostics(tmp_path)
+    for name in diagnostics.FIELDS:
+        secret = diagnostics.SECRET.search(re.sub(r"[^a-zA-Z]", "", name)) is not None
+        assert (diagnostics.sanitize({name: CANARY})[name] == "<redacted>") is secret, name
+    unknown = diagnostics.sanitize({"x-Device-Id": CANARY, "au_th": CANARY, "slug": CANARY})
+    assert [value == "<redacted>" for value in unknown.values()] == [True, True, False]
 
 
 @pytest.mark.parametrize("body,outcome", [(b"<html>" + CANARY.encode(), "response"),
@@ -487,7 +515,9 @@ async def test_sdk_rejected_integrity_responses_still_record_status(tmp_path, fa
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("status", [200, 400])
-async def test_telegram_captures_sanitized_response_and_preserves_success(tmp_path, monkeypatch, status):
+async def test_telegram_diagnostics_sanitize_success_and_record_only_failure_status(
+    tmp_path, monkeypatch, caplog, status,
+):
     diagnostics = Diagnostics(tmp_path)
     response = http_response({"ok": status == 200, "result": {"chat": {"id": 123456789}, "text": CANARY}}, status=status)
     session = MagicMock()
@@ -497,8 +527,16 @@ async def test_telegram_captures_sanitized_response_and_preserves_success(tmp_pa
     monkeypatch.setattr("src.services.telegram_service.aiohttp.ClientSession", lambda: session)
     assert await TelegramNotifier(CANARY, "123456789", diagnostics=diagnostics)._send_message(CANARY) is (status == 200)
     sample = diagnostics.apis["telegram"]["samples"][0]
-    assert sample["status"] == status and sample["response"]["ok"] is (status == 200)
+    assert sample["status"] == status
+    if status == 200:
+        assert sample["response"]["ok"] is True
+    else:
+        assert sample["response"] is None and sample["body_bytes"] is None
+        assert "Telegram API error 400" in caplog.text
+        response.text.assert_not_awaited()
+        response.content.read.assert_not_awaited()
     assert CANARY not in json.dumps(diagnostics.apis) and "123456789" not in json.dumps(diagnostics.apis)
+    assert CANARY not in caplog.text and "123456789" not in caplog.text
 
 
 @pytest.mark.asyncio
@@ -546,7 +584,7 @@ async def test_dashboard_outbound_apis_capture_responses_and_failures(tmp_path, 
     session.__aenter__ = AsyncMock(return_value=session)
     session.__aexit__ = AsyncMock(return_value=False)
     session.get.return_value = response_context(response)
-    monkeypatch.setattr("aiohttp.ClientSession", lambda: session)
+    monkeypatch.setattr("aiohttp.ClientSession", lambda **_: session)
     category = "github_version" if api == "version" else "twitch_page"
     if api == "version":
         await web.get_version()

@@ -351,7 +351,7 @@
                                 title="Test proxy connection">Verify</button>
                         </label>
                         <small class="help-text-inline" style="margin-top: 5px;">Leave empty to disable. Supports
-                            HTTP/HTTPS/SOCKS.</small>
+                            HTTP, HTTPS and SOCKS5 proxies (SOCKS5 without a user name or password).</small>
                         <div id="proxy-verify-result" class="verify-result" style="display: none;"></div>
                     </section>
                 </div>
@@ -414,6 +414,14 @@
                         <p id="prefer-followed-error" class="help-text" role="alert" hidden></p>
                     </section>
                     <section class="settings-section">
+                        <label class="checkbox-label">
+                            <input type="checkbox" id="prefer-small-streamers" aria-describedby="prefer-small-help" />
+                            <span id="prefer-small-label">Prefer small streamers</span>
+                        </label>
+                        <p id="prefer-small-help" class="help-text">Among live channels with the same priority, watch the one with the fewest viewers instead of the most.</p>
+                        <p id="prefer-small-error" class="help-text" role="alert" hidden></p>
+                    </section>
+                    <section class="settings-section">
                         <h2 id="settings-drop-blacklist-header">Ignored Drop Keywords</h2>
                         <p id="settings-drop-blacklist-help" class="help-text">Enter one keyword per line. Matching
                             drops and their dependent branches will not be mined.</p>
@@ -459,6 +467,13 @@
                                 <div id="available-games-list" class="checkbox-list"></div>
                             </div>
                         </div>
+                    </section>
+                    <section class="settings-section">
+                        <h2 id="settings-excluded-games-header">Excluded games</h2>
+                        <p id="settings-excluded-games-help" class="help-text">Enter one full game name per line. When
+                            Priority list only is off, these games are not mined automatically. Games in the Mining list
+                            are still mined.</p>
+                        <textarea id="excluded-games" rows="5" disabled aria-labelledby="settings-excluded-games-header" aria-describedby="settings-excluded-games-help"></textarea>
                     </section>
                 </div>
                 <div id="settings-panel-points" class="settings-panel points-container points-settings" role="tabpanel" aria-labelledby="settings-tab-points" hidden>
@@ -523,7 +538,7 @@
                                     <option value="2" data-points-text="watch_slots_two">Two: idle watching next to drops</option>
                                 </select>
                             </label>
-                            <p id="points-setting-watch_slots-help" class="help-text" data-points-text="watch_slots_help">With two, idle watching also runs while a drop is mined: it watches one listed channel next to the drop channel. The second slot only uses listed channels that drops cannot use and whose stream lists no drops campaign, so drop mining keeps its channel. This doubles the video traffic. Not tested live yet.</p>
+                            <p id="points-setting-watch_slots-help" class="help-text" data-points-text="watch_slots_help">With two, idle watching also runs while a drop is mined: it watches one listed channel next to the drop channel. The second slot only uses listed channels that drops cannot use and whose stream lists no campaign for a game TDM mines with drops still to earn, so drop mining keeps its channel. This doubles the video traffic. Not tested live yet.</p>
                             <p id="points-setting-watch_slots-error" class="help-text" role="alert" hidden></p>
                         </section>
                     </div>
@@ -671,6 +686,14 @@
                         <label class="checkbox-label">
                             <input type="checkbox" class="notification-event" id="notify-new_release" value="new_release">
                             <span id="settings-notify-new-release-label">New TwitchDropsMiner versions (checked every 6 hours)</span>
+                        </label>
+                        <label class="checkbox-label">
+                            <input type="checkbox" class="notification-event" id="notify-campaign_ending" value="campaign_ending">
+                            <span id="settings-notify-campaign-ending-label">Wanted campaigns ending within 24 hours with unclaimed drops</span>
+                        </label>
+                        <label class="checkbox-label">
+                            <input type="checkbox" class="notification-event" id="notify-mining_problems" value="mining_problems">
+                            <span id="settings-notify-mining-problems-label">Problems: Twitch login needed for 30 minutes, or no successful watch for 15 minutes (and when they clear)</span>
                         </label>
                         <p id="notification-events-error" class="help-text" role="alert" hidden></p>
                     </section>
@@ -947,13 +970,20 @@
             <div id="history-panel-points" class="settings-panel points-container" role="tabpanel" aria-labelledby="history-tab-points" hidden>
                 <section class="settings-section" id="points-history-section">
                     <h2 class="visually-hidden-label" data-points-text="history_header">History</h2>
-                    <label id="points-history-select" class="points-history-select">
-                        <span data-points-text="history_channel">Channel</span>
-                        <select id="points-history-channel"></select>
-                    </label>
+                    <div class="points-history-controls">
+                        <label id="points-history-select" class="points-history-select">
+                            <span data-points-text="history_channel">Channel</span>
+                            <select id="points-history-channel"></select>
+                        </label>
+                        <label id="points-history-range-select" class="points-history-select">
+                            <span data-points-text="history_range">Period</span>
+                            <select id="points-history-range"></select>
+                        </label>
+                    </div>
                     <p id="points-history-empty" class="help-text" data-points-text="history_empty">No balance history yet for the listed channels.</p>
                     <div id="points-history-body" hidden>
                         <div id="points-history-chart" class="points-history-chart"></div>
+                        <p id="points-history-since" class="help-text"></p>
                         <div class="points-history-tables">
                             <div class="points-table-wrap">
                                 <table class="points-table points-history-table">
@@ -974,13 +1004,17 @@
                                             <th scope="col" data-points-text="history_bet_won">Won</th>
                                             <th scope="col" data-points-text="history_bet_lost">Lost</th>
                                             <th scope="col" data-points-text="history_bet_refunded">Refunded</th>
-                                            <th scope="col" data-points-text="history_bet_points_won">Points won</th>
+                                            <th scope="col" data-points-text="history_bet_net">Net</th>
                                         </tr>
                                     </thead>
                                     <tbody id="points-history-bets"></tbody>
                                 </table>
                             </div>
                         </div>
+                        <h3 class="points-history-bet-header" data-points-text="history_bet_list">Bets, last 90 days</h3>
+                        <p id="points-history-bet-none" class="help-text" data-points-text="history_bet_none">No bets in the last 90 days.</p>
+                        <div id="points-history-bet-list" class="points-bet-list"></div>
+                        <button type="button" id="points-history-bet-more" class="small-btn" data-points-text="history_bet_more" hidden>Show 20 more</button>
                     </div>
                 </section>
             </div>

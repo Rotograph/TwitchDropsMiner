@@ -1,19 +1,19 @@
 [project]
 name = "twitch-drops-miner"
-version = "2.8.0+fork.3"  # Update from src/version.py as needed
+version = "2.9.2+fork.1"  # Update from src/version.py as needed
 description = "Automatically mine Twitch drops without downloading stream data"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
     "aiohttp>=3.14.4",
-    "truststore",
+    "aiohttp-socks>=0.12",
+    "truststore>=0.10.5",
     "python-dateutil",
     "fastapi>=0.104.0",
     "uvicorn[standard]>=0.24.0",
     "python-socketio>=5.16.2",
     "yarl>=1.9.2",
     "pydantic>=2.7.0",
-    "coverage>=7.3.1",
 ]
 
 [project.optional-dependencies]
@@ -23,7 +23,7 @@ dev = [
     "mypy",
     "pytest",
     "pytest-asyncio",
-    "coverage",
+    "coverage>=7.3.1",
 ]
 
 [build-system]
@@ -91,3 +91,6 @@ module = [
 ]
 warn_return_any = false
 disable_error_code = ["call-overload", "assignment"]
+
+[tool.pytest.ini_options]
+asyncio_default_fixture_loop_scope = "function"

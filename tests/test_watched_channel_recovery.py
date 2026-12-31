@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+from copy import deepcopy
 from datetime import timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
@@ -16,6 +17,7 @@ from src.models.channel import Channel, Stream
 from src.models.game import Game
 from src.services.watch_service import WatchService
 from src.utils.async_helpers import AwaitableValue
+from tests.test_drop_claim_correctness import _campaign, _drop
 from tests.test_session_lifecycle import miner
 
 
@@ -32,6 +34,14 @@ def _channel(client, channel_id):
     channel = Channel(client, id=channel_id, login=f"channel{channel_id}")
     channel._stream = Stream(channel, id=channel_id, game=GAME, viewers=100, title="Live")
     return channel
+
+
+def per_game_directory(client):
+    """Answer a lookup of several games from the scripted lookup of one game."""
+    async def lookup(games):
+        return [await client.get_live_streams(game, drops_enabled=True) for game in games]
+
+    return lookup
 
 
 def _reloading_miner(tmp_path, monkeypatch, *, discovered, stream_status):
@@ -59,6 +69,7 @@ def _reloading_miner(tmp_path, monkeypatch, *, discovered, stream_status):
     )]
     client.gql_request = AsyncMock(side_effect=stream_status)
     client.get_live_streams = AsyncMock(return_value=[_channel(client, i) for i in discovered])
+    client._channel_service.get_drops_streams = per_game_directory(client)
     watched = _channel(client, 1)
     client.watching_channel.set(watched)
     original_watch = client.watch
@@ -123,6 +134,30 @@ async def test_reload_keeps_tracking_live_channel_outside_directory_results(tmp_
     # Without its topics a later stream-down event could never arrive.
     topics = {str(topic) for topic in client.websocket.add_topics.call_args.args[0]}
     assert {"video-playback-by-id.1", "broadcast-settings-update.1"} <= topics
+
+
+@pytest.mark.asyncio
+async def test_viewer_preference_does_not_trim_a_valid_watched_channel(tmp_path, monkeypatch):
+    monkeypatch.setattr("src.core.client.MAX_CHANNELS", 2)
+    live = deepcopy(LIVE)
+    live["data"]["user"]["stream"]["viewersCount"] = 1000
+    client, watched = _reloading_miner(
+        tmp_path, monkeypatch, discovered=[2, 3], stream_status=[live],
+    )
+    client.settings.prefer_small_streamers = True
+    first, second = client.get_live_streams.return_value
+    first.viewers, second.viewers = 1, 2
+    client._state_change.wait = AsyncMock(side_effect=client.close)
+
+    await _run(client)
+
+    assert client.watching_channel.get_with_default(None) is watched
+    assert list(client.channels) == [first.id, watched.id]
+    assert client.gui.channels.batch_update.call_args.args[0] == [first, watched]
+    subscribed = {str(topic) for topic in client.websocket.add_topics.call_args.args[0]}
+    removed = {str(topic) for topic in client.websocket.remove_topics.call_args.args[0]}
+    assert {"video-playback-by-id.1", "broadcast-settings-update.1"} <= subscribed
+    assert {"video-playback-by-id.3", "broadcast-settings-update.3"} <= removed
 
 
 @pytest.mark.asyncio
@@ -267,6 +302,40 @@ async def test_ended_manual_mode_switches_to_another_wanted_channel(tmp_path, mo
     await _run(client)
     assert not client.is_manual_mode()
     assert client.watching_channel.get_with_default(None) is client.channels[2]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("chained", [True, False])
+async def test_replan_before_an_automatic_claim_keeps_manual_mode_for_the_next_drop(
+    tmp_path, monkeypatch, chained,
+):
+    client, watched = _reloading_miner(
+        tmp_path, monkeypatch, discovered=[1, 2], stream_status=[LIVE],
+    )
+    following = _drop("b") | {"preconditionDrops": [{"id": "a"}]}
+    following["self"]["isClaimed"] = not chained
+    campaign = _campaign(client, _drop("a", minutes=59), following)
+    other = _campaign(client, _drop("c"))
+    other.game = Game({"id": "2", "name": "Other Game"})
+    client.get_live_streams.return_value[1]._stream.game = other.game
+    # Update the shared settings: a replacement would miss every setting added later.
+    vars(client.settings).update(
+        proxy="", games_to_watch=[other.game.name, campaign.game.name],
+        mining_benefits={"DIRECT_ENTITLEMENT": True},
+        drop_name_blacklist=[], allow_unlinked_campaigns=False, priority_list_only=True,
+        watch_slots=1, idle_channels=[],
+    )
+    client._campaign_alerts = MagicMock()
+    client.inventory, client._drops = [other, campaign], dict(campaign.timed_drops)
+    client._manual_target_channel, client._manual_target_game = watched, campaign.game
+    campaign.timed_drops["a"].report_twitch_minutes(60)
+    client._state = State.GAMES_UPDATE
+    await _run(client)
+    assert client.is_manual_mode() is chained
+    # A title or tag update asks the same question.
+    assert client.can_keep_watching(client.channels[1]) is chained
+    client.drop_claims.clear()
+    assert client.watching_channel.get_with_default(None).id == (1 if chained else 2)
 
 
 @pytest.mark.asyncio
@@ -467,7 +536,7 @@ async def test_only_failed_watch_of_current_stream_rechecks_channel(succeeded, c
     selected = AwaitableValue()
     selected.set(channel)
     service = WatchService(SimpleNamespace(
-        is_mining_time=lambda: True, watching_channel=selected,
+        is_mining_time=lambda: True, watching_channel=selected, wanted_games=[], inventory=[],
     ))
     service.watch_sleep = AsyncMock(side_effect=[None, asyncio.CancelledError])
     with pytest.raises(asyncio.CancelledError):
@@ -495,3 +564,32 @@ async def test_failed_watch_detects_offline_channel_without_stream_down(tmp_path
         await asyncio.gather(task, return_exceptions=True)
     assert not watched.online
     assert client._state is State.CHANNEL_SWITCH
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("reward_priority", [[], ["DIRECT_ENTITLEMENT", "BADGE", "EMOTE", "UNKNOWN"]])
+async def test_replan_during_the_claim_wait_keeps_the_channel_with_reward_priority(
+    tmp_path, monkeypatch, reward_priority,
+):
+    client, watched = _reloading_miner(tmp_path, monkeypatch, discovered=[1, 2], stream_status=[LIVE] * 9)
+    chain = _campaign(client, _drop("a", minutes=59), _drop("b") | {"preconditionDrops": [{"id": "a"}]})
+    other = _campaign(client, _drop("c"))
+    other.id, other.game = "other", Game({"id": "2", "name": "Other Game"})
+    rival = client.get_live_streams.return_value[1]
+    rival._stream.game = other.game
+    vars(client.settings).update(
+        proxy="", games_to_watch=[chain.game.name, other.game.name], reward_priority=reward_priority,
+        mining_benefits={"DIRECT_ENTITLEMENT": True}, drop_name_blacklist=[], priority_list_only=True,
+        allow_unlinked_campaigns=False, telegram_bot_token="", telegram_chat_id="", discord_webhook_url="",
+    )
+    client.gui.broadcast_wanted_items_now, client._campaign_alerts = AsyncMock(), MagicMock()
+    client.inventory, client._drops = [other, chain], dict(chain.timed_drops)
+    client.wanted_games = [chain.game, other.game]
+    chain.timed_drops["a"].report_twitch_minutes(60)
+    try:
+        assert chain.can_earn(watched) and not client.should_switch(rival)
+        client._state = State.GAMES_UPDATE
+        await _run(client)
+        assert client.watching_channel.get_with_default(None).id == watched.id
+    finally:
+        client.drop_claims.clear()

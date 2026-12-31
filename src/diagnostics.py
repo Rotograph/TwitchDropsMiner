@@ -30,6 +30,8 @@ from src.version import __version__
 
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from src.core.client import Twitch
 
 
@@ -82,7 +84,8 @@ class Diagnostics:
 
     def __init__(self, data_dir: Path):
         self.data_dir = data_dir
-        self._key = secrets.token_bytes(32)
+        self._mac = self._new_mac()
+        self._secret_fields = frozenset(filter(self._is_secret, self.FIELDS))
         self.apis: OrderedDict[str, dict[str, Any]] = OrderedDict()
         self.logs: deque[dict[str, Any]] = deque(maxlen=100)
         self._log_handler = DiagnosticLogHandler(self)
@@ -98,10 +101,19 @@ class Diagnostics:
     def clear(self) -> None:
         self.apis.clear()
         self.logs.clear()
-        self._key = secrets.token_bytes(32)
+        self._mac = self._new_mac()
+
+    @staticmethod
+    def _new_mac() -> hmac.HMAC:
+        return hmac.new(secrets.token_bytes(32), digestmod=hashlib.sha256)
+
+    @classmethod
+    def _is_secret(cls, key: str) -> bool:
+        return cls.SECRET.search(re.sub(r"[^a-zA-Z]", "", key[:128])) is not None
 
     def reference(self, value: Any, *, field: bool = False) -> str:
-        digest = hmac.new(self._key, str(value)[:4096].encode("utf-8", errors="replace"), hashlib.sha256)
+        digest = self._mac.copy()  # Copying the keyed state skips hashing the key again.
+        digest.update(str(value)[:4096].encode("utf-8", errors="replace"))
         return ("field-" if field else "ref-") + digest.hexdigest()[:24]
 
     def exception_name(self, error: BaseException) -> str:
@@ -115,7 +127,7 @@ class Diagnostics:
             budget[0] -= 1
             if budget[0] < 0 or depth > 10:
                 return "<truncated>"
-            if self.SECRET.search(re.sub(r"[^a-zA-Z]", "", key[:128])):
+            if key in self._secret_fields or key not in self.FIELDS and self._is_secret(key):
                 return "<redacted>"
             if item is None:
                 return None
@@ -212,14 +224,18 @@ class Diagnostics:
             self.apis.popitem(last=False)
 
     def record_http(self, method: str, url: Any, status: int, *, body: bytes | None = None,
-                    payload: Any = None, operations: Any = None) -> None:
+                    payload: Any = None, operations: Any = None,
+                    loads: Callable[[str], Any] = json.loads) -> None:
+        """Record one response. `loads` lets the caller share its own decode of the body."""
         endpoint = self.endpoint(url, method)
         if body is not None:
             if len(body) > self.MAX_BODY_BYTES:
                 self.record(endpoint, status=status, body_bytes=len(body), outcome="truncated")
                 return
             try:
-                payload = json.loads(body) if body else None
+                # The text json.loads(body) decodes, without the padding aiohttp also strips.
+                text = body.decode(json.detect_encoding(body), "surrogatepass").strip(" \t\n\r")
+                payload = loads(text) if body else None
             except (ValueError, UnicodeError, RecursionError):
                 # HTML, playlists, binary responses and malformed JSON: metadata only.
                 payload = None
@@ -304,6 +320,7 @@ class Diagnostics:
                 "language": settings.language if settings.language in self.LOCALES else self.reference(settings.language),
                 "allow_unlinked_campaigns": self.flag(settings.allow_unlinked_campaigns),
                 "prefer_followed_channels": self.flag(getattr(settings, "prefer_followed_channels", False)),
+                "prefer_small_streamers": self.flag(getattr(settings, "prefer_small_streamers", False)),
                 "dark_mode": self.flag(settings.dark_mode),
                 "inventory_list_view": self.flag(settings.inventory_list_view),
                 "connection_quality": self.number(settings.connection_quality),
@@ -317,6 +334,8 @@ class Diagnostics:
                 "idle_channels_total": len(getattr(settings, "idle_channels", [])),
                 "claim_channel_points": self.flag(getattr(settings, "claim_channel_points", True)),
                 "share_watch_streaks": self.flag(getattr(settings, "share_watch_streaks", False)),
+                "excluded_games": [self.reference(name) for name in settings.excluded_games[:self.MAX_SETTINGS_ITEMS]],
+                "excluded_games_total": len(settings.excluded_games),
                 "ignored_keywords": [self.reference(word) for word in settings.drop_name_blacklist[:self.MAX_SETTINGS_ITEMS]],
                 "ignored_keywords_total": len(settings.drop_name_blacklist),
                 "mining_benefits": {key: value for key, value in settings.mining_benefits.items()

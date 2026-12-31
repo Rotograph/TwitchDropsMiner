@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-import asyncio
 from typing import TYPE_CHECKING, Any
+
+from src.web.managers.broadcaster import track_task
 
 
 if TYPE_CHECKING:
@@ -24,7 +25,7 @@ class StatusManager:
     def update(self, status: str):
         """Update the current status and broadcast to all clients."""
         self._current_status = status
-        asyncio.create_task(self._broadcaster.emit("status_update", {"status": status}))
+        track_task(self._broadcaster.emit("status_update", {"status": status}))
 
     def get(self) -> str:
         """Get the current status message."""
@@ -61,14 +62,21 @@ class WebsocketStatusManager:
         if topics is not None:
             self._websockets[idx]["topics"] = topics
 
-        # Broadcast the update
-        asyncio.create_task(
+        self._emit(idx, self._websockets[idx]["status"], self._websockets[idx]["topics"])
+
+    def remove(self, idx: int, status: str) -> None:
+        """Publish the final zero-topic status with the remaining pool totals."""
+        if self._websockets.pop(idx, None) is not None:
+            self._emit(idx, status, 0)
+
+    def _emit(self, idx: int, status: str, topics: int) -> None:
+        track_task(
             self._broadcaster.emit(
                 "websocket_status",
                 {
                     "idx": idx,
-                    "status": self._websockets[idx]["status"],
-                    "topics": self._websockets[idx]["topics"],
+                    "status": status,
+                    "topics": topics,
                     "total_websockets": len(self._websockets),
                     "total_topics": sum(ws["topics"] for ws in self._websockets.values()),
                 },

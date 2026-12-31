@@ -842,9 +842,25 @@ header h1 {
     transform: rotate(45deg); transition: transform .15s;
 }
 .campaign-toggle[aria-expanded="true"] .campaign-chevron { transform: rotate(225deg); }
-.campaign-actions { grid-column: 2; grid-row: 2; display: flex; align-items: center; justify-content: flex-end; min-width: 0; }
+.campaign-actions { grid-column: 2; grid-row: 2; display: flex; flex-direction: column; align-items: stretch; justify-content: center; gap: 6px; min-width: 0; }
 .campaign-actions > button, .campaign-actions > a { max-width: 100%; white-space: normal; overflow-wrap: anywhere; text-align: center; }
 .campaign-actions .link-account-btn { width: auto; margin: 0; text-decoration: none; }
+/* In a mixed grid, missing actions reserve exactly the space of their translated
+   labels. No hidden links, fixed line counts or layout reads are needed. */
+.inventory-grid:has(.inventory-add-game + .link-account-btn) .campaign-actions:not(:has(> button))::before {
+    content: attr(data-add-label);
+}
+.inventory-grid:has(.inventory-add-game + .link-account-btn) .campaign-actions:not(:has(> a))::after {
+    content: attr(data-link-label);
+}
+.campaign-actions::before, .campaign-actions::after {
+    visibility: hidden;
+    overflow-wrap: anywhere;
+    padding: 9px 12px;
+    border: 1px solid transparent;
+    font-size: 13px;
+    line-height: 1.4;
+}
 .inventory-add-game {
     padding: 9px 12px; border: 1px solid var(--accent-color); border-radius: 5px;
     background: transparent; color: var(--accent-color); font: inherit; font-size: 13px;
@@ -895,7 +911,7 @@ header h1 {
 }
 @media (max-width: 480px) {
     /* Narrow cards keep the badge top-right with the arrow under it; names use two lines. */
-    /* Rows fit a two-line badge above the arrow and a four-line translated action, so heights stay equal. */
+    /* Rows grow for a two-line badge above the arrow and wrapped stacked actions. */
     .campaign-overview, .inventory-grid.list-view .campaign-overview {
         grid-template-columns: minmax(0, 1fr) 104px;
         grid-template-rows: minmax(84px, auto) minmax(96px, auto);
@@ -2167,6 +2183,10 @@ header h1 {
     justify-content: flex-end;
     gap: 12px;
 }
+.game-choice { max-height: 90vh; overflow: auto; overflow-wrap: anywhere; }
+.game-choice .modal-buttons { flex-direction: column; }
+.game-choice button { min-height: 40px; white-space: normal; overflow-wrap: anywhere; }
+
 :root .browser-login-screen {
     max-width: 1440px;
     padding-bottom: 24px;
@@ -3299,6 +3319,7 @@ body.dark-mode { --points-accent-text: #bf94ff; --points-up-text: var(--success-
 .points-live::before, .points-offline::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 8px; border-radius: 50%; background: var(--success-color); vertical-align: 1px; }
 .points-offline::before { background: none; box-shadow: inset 0 0 0 1.5px var(--text-secondary); }
 .points-balance { font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.points-balance-stored { color: var(--text-secondary); font-style: italic; }
 .points-gain-amount { display: block; font-weight: 600; font-variant-numeric: tabular-nums; }
 .points-gain-up { color: var(--points-up-text); }
 .points-gain-reason, .points-gain-time { color: var(--text-secondary); font-size: 12px; }
@@ -3352,6 +3373,7 @@ body.dark-mode #history-filter-since { color-scheme: dark; }
 /* History > Channel points */
 .history-view-tabs { padding: 12px 16px 0; margin-bottom: 0; }
 #history-panel-points { padding: 12px 16px 0; }
+.points-history-controls { display: flex; flex-wrap: wrap; column-gap: 16px; }
 .points-history-select { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; }
 .points-history-select[hidden] { display: none; }
 .points-history-select select { max-width: 100%; box-sizing: border-box; margin-left: 0; }
@@ -3367,6 +3389,18 @@ body.dark-mode #history-filter-since { color-scheme: dark; }
 }
 .points-history-table th:nth-child(n+2), .points-history-table td:nth-child(n+2) { text-align: right; font-variant-numeric: tabular-nums; }
 .points-history-table caption { text-align: left; color: var(--text-secondary); font-size: 12px; font-weight: 600; padding: 8px 10px 0; }
+.points-history-total td { font-weight: 600; }
+.points-history-bet-header { color: var(--text-secondary); font-size: 12px; font-weight: 600; margin: 20px 10px 4px; }
+.points-bet { border-bottom: 1px solid var(--border-color); font-size: 14px; }
+/* summary keeps display: list-item, so the browser draws its own arrow */
+.points-bet summary { padding: 8px 10px; cursor: pointer; overflow-wrap: anywhere; }
+.points-bet summary span { margin-right: 12px; }
+.points-bet-time, .points-bet-channel { color: var(--text-secondary); }
+.points-bet-result { font-weight: 600; font-variant-numeric: tabular-nums; }
+.points-bet-fields { display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; margin: 0 10px 10px 28px; }
+.points-bet-fields dt { color: var(--text-secondary); }
+.points-bet-fields dd { margin: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+#points-history-bet-more { margin: 12px 10px 0; }
 @media (max-width: 480px) {
     .points-container .settings-section select,
     .points-container .settings-section input[type="number"] { display: block; width: 100%; margin: 6px 0 0; }

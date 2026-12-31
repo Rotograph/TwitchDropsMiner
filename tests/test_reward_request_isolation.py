@@ -40,13 +40,15 @@ from tests.test_watched_channel_recovery import _reloading_miner
 async def test_regular_directory_failure_keeps_channel_from_next_game(tmp_path, monkeypatch, caplog, failure):
     client, _ = _reloading_miner(tmp_path, monkeypatch, discovered=[], stream_status=[])
     client.watching_channel.clear()
-    del client.get_live_streams
+    del client.get_live_streams, client._channel_service.get_drops_streams
     client.inventory = [_regular(client, data) for data in (GTA, OTHER)]
     client.wanted_games = [campaign.game for campaign in client.inventory]
     games = {Game(data).slug: data for data in (GTA, OTHER)}
     lookups = []
 
     async def directory(operation):
+        if isinstance(operation, list):  # one failing game fails the lookup of all games
+            raise failure
         slug = operation["variables"]["slug"]
         lookups.append(slug)
         if len(lookups) == 1:

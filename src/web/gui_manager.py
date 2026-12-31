@@ -2,14 +2,12 @@
 
 from __future__ import annotations
 
-import asyncio
 import logging
 from typing import TYPE_CHECKING
 
 from src.models.game import Game
 from src.services.stream_selector import StreamSelector
-from src.web.managers.broadcaster import WebSocketBroadcaster
-from src.web.managers.cache import ImageCache
+from src.web.managers.broadcaster import WebSocketBroadcaster, track_task
 from src.web.managers.campaigns import CampaignProgressManager
 from src.web.managers.channels import ChannelListManager
 from src.web.managers.console import ConsoleOutputManager
@@ -55,9 +53,7 @@ class WebGUIManager:
         self.points = PointsManager(self._broadcaster, twitch, self.points_log)
         self.progress = CampaignProgressManager(self._broadcaster)
         self.channels = ChannelListManager(self._broadcaster, self)
-        self.inv = InventoryManager(self._broadcaster, ImageCache(self))
-        self.login = LoginFormManager(self._broadcaster, self)
-        self.inv = InventoryManager(self._broadcaster, ImageCache(self))
+        self.inv = InventoryManager(self._broadcaster)
         self.login = LoginFormManager(self._broadcaster, self)
 
         # Callback to trigger game update when relevant settings change
@@ -89,7 +85,7 @@ class WebGUIManager:
                   "browser": self._twitch.login_browser.status(),
                   "helper": self._twitch.helper.status(),
                   "logged_in": self._twitch._auth_state._logged_in.is_set()}
-        asyncio.create_task(self._broadcaster.emit("session_status", status))
+        track_task(self._broadcaster.emit("session_status", status))
 
     def set_socketio(self, sio: AsyncServer):
         """Set the Socket.IO instance for real-time communication.
@@ -142,7 +138,7 @@ class WebGUIManager:
         Args:
             sound: Whether to play notification sound
         """
-        asyncio.create_task(self._broadcaster.emit("attention_required", {"sound": sound}))
+        track_task(self._broadcaster.emit("attention_required", {"sound": sound}))
 
     def select_channel(self, channel_id: int):
         """Select a channel (called by webapp when user clicks channel).
@@ -151,6 +147,10 @@ class WebGUIManager:
             channel_id: Twitch channel ID to select
         """
         self._selected_channel_id = channel_id
+
+    def has_channel_selection(self) -> bool:
+        """Check for a pending dashboard pick without consuming it."""
+        return self._selected_channel_id is not None
 
     def get_selected_channel_id(self) -> int | None:
         """Get the currently selected channel ID and clear the selection.
@@ -172,7 +172,7 @@ class WebGUIManager:
         Args:
             dark_mode: Whether to use dark theme
         """
-        asyncio.create_task(self._broadcaster.emit("theme_change", {"dark_mode": dark_mode}))
+        track_task(self._broadcaster.emit("theme_change", {"dark_mode": dark_mode}))
 
     def broadcast_manual_mode_change(self, manual_mode_info: dict):
         """Broadcast manual mode status change to connected clients.
@@ -180,15 +180,15 @@ class WebGUIManager:
         Args:
             manual_mode_info: Manual mode status from get_manual_mode_info()
         """
-        asyncio.create_task(self._broadcaster.emit("manual_mode_update", manual_mode_info))
+        track_task(self._broadcaster.emit("manual_mode_update", manual_mode_info))
 
     def broadcast_paused(self, pause_info: dict) -> None:
         """Broadcast pause state from Twitch.pause_info() to connected clients."""
-        asyncio.create_task(self._broadcaster.emit("paused_update", pause_info))
+        track_task(self._broadcaster.emit("paused_update", pause_info))
 
     def broadcast_game_order(self, order_info: dict) -> None:
         """Broadcast the temporary queue order from TemporaryGameOrder.info()."""
-        asyncio.create_task(self._broadcaster.emit("game_order_update", order_info))
+        track_task(self._broadcaster.emit("game_order_update", order_info))
 
     def get_wanted_game_tree(self) -> list[dict]:
         return self._stream_selector.get_wanted_game_tree(
@@ -205,11 +205,4 @@ class WebGUIManager:
 
     def broadcast_wanted_items(self) -> None:
         """Schedule a wanted-items broadcast using the stable synchronous API."""
-        asyncio.create_task(self.broadcast_wanted_items_now())
-
-
-# Type aliases for backwards compatibility with code that imports from gui
-LoginForm = LoginFormManager
-ChannelList = ChannelListManager
-WebsocketStatus = WebsocketStatusManager
-GUIManager = WebGUIManager
+        track_task(self.broadcast_wanted_items_now())

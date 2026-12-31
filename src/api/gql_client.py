@@ -7,14 +7,16 @@ Handles GraphQL requests with rate limiting, error handling, and retry logic.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 from contextlib import contextmanager
 from contextvars import ContextVar
+from functools import lru_cache
 from itertools import chain
 from typing import TYPE_CHECKING, overload
 
 from src.config.constants import GQLOperation, GQLRawQuery, gql_dispatch_guard
-from src.exceptions import GQLException, GQLServerError, MinerException
+from src.exceptions import GQLException, GQLServerError
 from src.utils import ExponentialBackoff, RateLimiter
 
 
@@ -64,18 +66,6 @@ class GQLClient:
         auth_state: _AuthState,
         client_type: ClientInfo,
     ):
-        """
-        Initialize the GraphQL client.
-
-        Parameters
-        ----------
-        http_client : HTTPClient
-            The HTTP client for making requests
-        auth_state : _AuthState
-            Authentication state manager
-        client_type : ClientInfo
-            Client type information (User-Agent, Client-ID, etc.)
-        """
         self.http_client = http_client
         self._auth_state = auth_state
         self._client_type = client_type
@@ -91,24 +81,12 @@ class GQLClient:
 
     async def request(self, ops: GQLRequest | list[GQLRequest]) -> JsonType | list[JsonType]:
         """
-        Execute one or more GraphQL operations.
+        Execute one operation or a batch, retrying transient errors with backoff.
 
-        Parameters
-        ----------
-        ops : GQLRequest | list[GQLRequest]
-            Single operation or list of operations to execute
-
-        Returns
-        -------
-        JsonType | list[JsonType]
-            Response data for the operation(s)
-
-        Raises
-        ------
-        GQLException
-            If the GQL API returns an error that can't be handled
-        RuntimeError
-            If the retry loop is broken unexpectedly
+        Authentication and the dispatch guard are checked again before every attempt.
+        A "server error" sets its path in the reply to None; inventory reads raise instead.
+        Any error that is not retried raises GQLException. Single-attempt operations are
+        sent once and raise GQLException for a reply with any error.
         """
         single_attempt = any(
             isinstance(op, (GQLOperation, GQLRawQuery)) and op.single_attempt
@@ -119,8 +97,13 @@ class GQLClient:
         if not private:
             gql_logger.debug("GQL Request: %s", ops)
         backoff = ExponentialBackoff(maximum=60)
-        # Flag to retry the request once for specific errors
-        single_retry: bool = True
+        # Only these idempotent reads share the larger, bounded retry budget.
+        inventory_read = all(
+            isinstance(op, GQLOperation)
+            and op["operationName"] in ("Inventory", "ViewerDropsDashboard", "DropCampaignDetails")
+            for op in (ops if isinstance(ops, list) else [ops])
+        )
+        retries_left = 3 if inventory_read else 1
 
         for delay in backoff:
             async with self._qgl_limiter:
@@ -136,15 +119,18 @@ class GQLClient:
                     else:
                         response_json = await browser.gql(ops)
                 else:
+                    # The recorder and this method read the same text: decode it once per attempt.
+                    loads = lru_cache(maxsize=1)(json.loads)
                     async with self.http_client.request(
                         "POST",
                         "https://gql.twitch.tv/gql",
                         json=ops,
                         single_attempt=single_attempt,
                         check_dispatch=check_dispatch,
+                        loads=loads,
                         headers=auth_state.headers(user_agent=self._client_type.USER_AGENT, gql=True),
                     ) as response:
-                        response_json = await response.json()
+                        response_json = await response.json(loads=loads)
 
             if not private:
                 gql_logger.debug("GQL Response: %s", response_json)
@@ -168,10 +154,14 @@ class GQLClient:
             op_list = ops if isinstance(ops, list) else [ops]
             for index, response_json in enumerate(response_list):
                 # GQL error handling
+                if not isinstance(response_json, dict):
+                    raise GQLException("Invalid GraphQL response")
                 if "errors" in response_json:
+                    if not isinstance(response_json["errors"], list):
+                        raise GQLException("Invalid GraphQL errors")
                     for error_dict in response_json["errors"]:
-                        if "message" in error_dict:
-                            if single_retry and error_dict["message"] in (
+                        if isinstance(error_dict, dict) and "message" in error_dict:
+                            if retries_left > 0 and error_dict["message"] in (
                                 "service error",
                                 "PersistedQueryNotFound",
                             ):
@@ -182,28 +172,41 @@ class GQLClient:
                                         f"Retrying a {error_dict['message']} for "
                                         f"{self._operation_name(response_json, op_list, index)}"
                                     )
-                                single_retry = False
+                                retries_left -= 1
                                 if delay < 5:
                                     # Overwrite delay if too short
                                     delay = 5
                                 force_retry = True
                                 break
                             elif error_dict["message"] == "server error":
-                                # Nullify the key the error path points to
-                                data_dict: JsonType = response_json["data"]
-                                path: list[str] = error_dict.get("path", [])
-                                for key in path[:-1]:
-                                    data_dict = data_dict[key]
-                                data_dict[path[-1]] = None
+                                if inventory_read:
+                                    raise GQLException("Incomplete inventory response")
+                                # Nullify the key only when the partial reply has a usable path.
+                                path = error_dict.get("path")
+                                if not isinstance(path, list) or not path:
+                                    raise GQLException("Missing GraphQL error path")
+                                try:
+                                    data_dict = response_json["data"]
+                                    for key in path[:-1]:
+                                        data_dict = data_dict[key]
+                                    data_dict[path[-1]] = None
+                                except (KeyError, TypeError, IndexError):
+                                    raise GQLException("Invalid GraphQL error path") from None
                                 break
                             elif error_dict["message"] in TIMEOUT_ERRORS:
+                                if inventory_read:
+                                    # Recover brief timeouts in place; return longer outages
+                                    # to the maintenance timer instead of blocking selection.
+                                    if not retries_left:
+                                        raise GQLException("Inventory service unavailable")
+                                    retries_left -= 1
                                 force_retry = True
                                 break
                     else:
-                        raise GQLException(response_json["errors"])
+                        raise GQLException(str(response_json["errors"]))
                 # Other error handling
                 elif "error" in response_json:
-                    raise GQLException(f"{response_json['error']}: {response_json['message']}")
+                    raise GQLException(f"{response_json['error']}: {response_json.get('message', '')}")
 
                 if force_retry:
                     break
@@ -247,23 +250,7 @@ class GQLClient:
         Recursively merge two JSON objects, preferring primary data.
 
         This is used to merge campaign data from inventory and general campaigns endpoints.
-
-        Parameters
-        ----------
-        primary_data : JsonType
-            Primary data source (takes precedence)
-        secondary_data : JsonType
-            Secondary data source (used when key missing in primary)
-
-        Returns
-        -------
-        JsonType
-            Merged data dictionary
-
-        Raises
-        ------
-        MinerException
-            If data types are inconsistent between sources
+        Raises GQLException if a key has a different type in each source.
         """
         merged = {}
         for key in set(chain(primary_data.keys(), secondary_data.keys())):
@@ -272,7 +259,7 @@ class GQLClient:
                 vp = primary_data[key]
                 vs = secondary_data[key]
                 if not isinstance(vp, type(vs)) or not isinstance(vs, type(vp)):
-                    raise MinerException("Inconsistent merge data")
+                    raise GQLException("Inconsistent merge data")
                 if isinstance(vp, dict):  # Both are dicts
                     merged[key] = GQLClient.merge_data(vp, vs)
                 else:

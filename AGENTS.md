@@ -39,6 +39,46 @@ It is the repository's contribution policy, not optional background reading.
   pushed images cannot be reliably removed), or state that
   screenshots are pending, keep the PR in draft and ask the user to attach them.
 
+### State and failure checklist
+
+Reviews of merged PRs (#234, #243, #265, #287) kept finding the same four gaps. For a change
+that waits on Twitch, keeps state or saves data, list its states and check each one against
+the four rows. Name the test for each case in the PR, or write "not tested" with the reason.
+
+1. **Request still running or reply lost.** Timeout, refusal, cancellation, a duplicate event,
+   and an inventory reload that replaces the objects. Never send a claim twice for one chance.
+2. **Clock and deadlines.** The campaign, the drop and its prerequisite can each end during the
+   request. Measure from the event itself, not from the next refresh.
+3. **Failed saves and bad data.** A failed write loses nothing and is retried. Test each Twitch
+   field that is saved or shown as null, empty and of the wrong type.
+4. **Isolation.** One failing game, channel, reward or optional lookup leaves the others working.
+   Private account data stays out of the logs.
+
+Fix a bug that loses user data in its own small PR at once. Never list it as out of scope.
+After a merge, read the commits the maintainer added and update this list when they show a new gap.
+
+### Working the way upstream does
+
+From the last 40 merged upstream PRs (counted 2026-12-31). The maintainer added commits to 20 of
+the 25 that came from others, so the goal is a PR that needs none.
+
+1. One defect or feature per PR, under about 280 changed lines. The smaller half merged in a
+   median of 3.5 days, the larger half in 8.9; #241 and #257 are far larger and still wait.
+2. Finish before opening: tests, review and recheck come first, not while the PR is open.
+3. Merge current `main` first. Read what merged since the branch began and test how it meets
+   your change (#248, #265). Record the SHA of `main` and of the tested head.
+4. Show that the new test fails on `main`, and say so in the PR (#287, #299).
+5. Test just before, at and after each time limit (#265, #274). Mock clocks and sleeps, and hold
+   a race open with an `asyncio.Event`. A short real time limit is not a test.
+6. Fix the cause at the owner of the state. A PR that hides the symptom is declined (#143).
+7. Update the matching page in `docs/`, and this file when a rule changes.
+8. Say what never ran against live Twitch, and claim only what was measured.
+9. Write release notes by hand before the release: the generated 2.8.0 notes had an error.
+
+Before opening or updating an upstream PR, and before a fork release, run the `tdm-maintainer`
+agent on the finished commit. It reviews the way upstream does and proves what the maintainer
+would add. The independent final review still follows.
+
 ## Development Guidelines
 
 ### Issue triage
@@ -53,7 +93,9 @@ It is the repository's contribution policy, not optional background reading.
   request to unresolved gaps, avoid duplicating unanswered requests, and distinguish
   feature requests, retired version-specific paths, and confirmed recoveries from
   current defects. Never request credentials, authentication files, whole data
-  directories, or unredacted network captures. Preserve the home-hosting support scope.
+  directories, or unredacted network captures. For deployment bugs, ask for a
+  reproduction in the supported Docker setup if the report only covers a direct
+  Python run. Preserve the home-hosting support scope.
 
 1. **Testing**:
    - Always add unit tests for backend changes.
@@ -99,7 +141,7 @@ Twitch Drops Miner is a Python application that automatically mines timed Twitch
 - Async/await architecture with asyncio
 - Session persistence via cookies
 - No stream video/audio download (bandwidth-efficient)
-- Docker-ready for easy deployment
+- Docker is the only supported miner deployment
 
 ## Architecture
 
@@ -118,7 +160,7 @@ src/
 ├── api/             # External API (HTTP client, GraphQL client)
 ├── websocket/       # Real-time updates (websocket connection, pool)
 ├── web/             # Web GUI (app, gui_manager, api/)
-│   └── managers/    # Individual UI managers (status, console, channels, campaigns, inventory, login, settings, cache, broadcaster)
+│   └── managers/    # Individual UI managers (status, console, channels, campaigns, inventory, login, settings, broadcaster)
 ├── services/        # Business logic services (channel, inventory, watch, maintenance, message_handlers, idle_watch)
 ├── core/            # Core client (Twitch client)
 ├── drop_history.py  # Claimed drop history store (JSON persistence + CSV/JSON export)
@@ -143,7 +185,6 @@ lang/                # Translation JSON files (20 languages)
 
 **src/__main__.py** - Entry point:
 
-- Parses command-line arguments
 - Initializes Settings, Twitch client, and WebGUIManager
 - Starts the FastAPI web server (uvicorn on port 8080)
 - Runs the main asyncio event loop
@@ -222,17 +263,28 @@ lang/                # Translation JSON files (20 languages)
 - `WatchService.should_switch()` allows replacement of an unwatchable current channel
   before comparing priorities. Healthy streams keep the existing priority rules; tied
   `MAX_INT` participants must still take over after an offline or ineligible stream.
+- In Manual Mode, live callbacks must retain a watchable target and fail over only
+  within its game. An explicit pick can retarget it; a categoryless event pick
+  clears the old game lock. A discovery relink must not override an explicit pick.
 
 **src/models/drop.py** - Drop types:
 
 - `TimedDrop`: Drops with minute requirements and progress
 - `BaseDrop`: Base class with claim logic
 - Precondition chains for sequential drops
+- A regular drop that hits the estimate limit twice at the same confirmed minutes,
+  less than `UNCREDITED_RETRY` (6 hours) apart, is held after the
+  reload (`retain_uncredited_hold`) for up to 6 hours, never past the last start that can
+  still finish before the drop or its campaign ends; each reload applies that bound again
+  and never extends a hold. Compare cutoff times, not reload times. Do not carry a hold
+  across a claim or changed inventory minutes. New progress forgets the first cutoff.
+  The hold ends like a later start: `_can_earn_within`
+  and `time_triggers` count its end. Reward groups keep their own hold (`RewardLedger.uncredited`).
 
 **src/web/gui_manager.py** - Web GUI:
 
 - `WebGUIManager`: Main GUI coordinator
-- Composes individual managers for different UI concerns (status, console, channels, campaigns, inventory, login, settings, cache)
+- Composes individual managers for different UI concerns (status, console, channels, campaigns, inventory, login, settings)
 - Uses `WebSocketBroadcaster` for real-time Socket.IO updates
 - Pure asyncio, no tkinter dependency
 
@@ -253,10 +305,16 @@ lang/                # Translation JSON files (20 languages)
 
 - REST API endpoints: `/api/status`, `/api/channels`, `/api/campaigns`, `/api/settings`, `/api/session`, `/api/session/finish`, `/api/session/retry`, `/api/session/logout`, `/api/session/vnc`, `/api/reload`, `/api/cache/clear`, `/api/close`, `/api/version`, `/api/history`, `/api/history/export.csv`, `/api/history/stats`
 - Socket.IO server for real-time bi-directional communication
+- Keep the short grace period for queued console lines before Uvicorn closes dashboard
+  connections on both miner and signal exits. Cancellation must still close connections.
 - The dashboard replaces its channel list on Socket.IO reconnect and batch updates.
   Idle cleanup with no wanted games cancels retired channels' delayed online checks
   before clearing the list. REST and reconnect snapshots derive the watching flag
   from the manager's current watched channel ID.
+  Match delayed claims by campaign and drop IDs before clearing dashboard progress.
+  Retire socket status before pool index reuse so late callbacks cannot change totals.
+  The pool owns retiring sockets until their callbacks drain, including after cancellation.
+  See `tests/test_dashboard_events.py`.
 - Serves static web frontend from `web/` directory
 - Integrates with WebGUIManager via `set_managers()`
 - The Settings **Clear All Cache** action discards local campaign, channel, and other
@@ -299,6 +357,8 @@ lang/                # Translation JSON files (20 languages)
   768 pixels also group account controls and allow account text to wrap. Desktop
   account/renewal text may shorten with ellipsis, but its full translated text remains
   in the DOM and title.
+  A prior browser error must not override renewal status. Show a disconnected
+  viewer warning only during interactive sign-in, not over a server failure.
   Update both titles on state changes, including logout and renewal errors. Check all
   20 locales, dashboard logout controls, keyboard tab navigation and narrow viewports
   in a rendered browser. `test_header_frontend.py` and `test_browser_login_panel.py`
@@ -331,14 +391,19 @@ lang/                # Translation JSON files (20 languages)
   `ChannelService.get_mining_priority()` for discovery and automatic switching;
   preserve `get_priority()` and strict-mode streamed-category ordering. Failed
   settings saves restore the previous mode and must not trigger policy refresh.
+  `excluded_games` (empty by default, full names, case-insensitive) removes games from
+  this fallback only; Mining list games are queued first and win. The dashboard saves it
+  alone, never with the general autosave.
 - Successful unclaimed-to-claimed transitions request a queued games update so
   claiming the last wanted reward also releases campaigns with unwanted rewards
   remaining. Failed or repeated claims must not enqueue duplicate updates.
 - `tests/test_priority_fallback.py` and `tests/test_priority_fallback_frontend.py`
   cover both modes and their boundaries.
 - Games can also be added manually from the web settings search box. Exact and
-  unique partial matches resolve to available game names; ambiguous matches do not
-  add a game. Confirmations support keyboard focus and Escape. Select All preserves
+  unique fragment matches resolve to available game names. If the only match extends
+  a typed title after whitespace, a colon or a dash, offer both names rather than
+  silently selecting a sequel. Do not add ambiguous matches. Keep game labels as text.
+  Confirmations support keyboard focus and Escape. Select All preserves
   priority order and manual entries, and manual confirmation uses current settings.
 - The Main page Wanted Drops Queue offers a temporary, runtime-only order:
   `TemporaryGameOrder` (`src/services/game_order.py`) owned by `Twitch.game_order`,
@@ -397,6 +462,10 @@ lang/                # Translation JSON files (20 languages)
   strings (`select_linked`, `game_linked`, `game_not_linked`, `game_linked_title`,
   `game_not_linked_title`) in every locale and in `GUISettings`. Coverage lives in
   `tests/test_account_link_frontend.py` and `tests/test_game_priority.py`.
+- Keep the one-hour mining lookahead shared by selection and maintenance. Known
+  campaign/drop windows queue games updates, not direct cleanup state changes.
+  Coalesce elapsed boundaries and preserve the configured inventory deadline.
+  Coverage: `tests/test_known_campaign_windows.py`.
 - Connection quality multiplier (1–6) and minimum inventory refresh interval (1–1440
   minutes) share backend bounds between the settings API and startup normalization.
   The API rejects invalid non-null values. Load clamps saved out-of-range integers
@@ -405,8 +474,10 @@ lang/                # Translation JSON files (20 languages)
   the persistence and maintenance-timer regressions.
 - Language selection
 - Proxy support (including verification)
-- Logging and dump flags from command-line arguments
-- Persistence to JSON file (`settings.json`) in DATA_DIR
+- Persistence to JSON file (`settings.json`) in DATA_DIR. Read UTF-8 with or without a BOM.
+  Flush and fsync the temporary file before replacement. Missing files use defaults;
+  unreadable settings must not be overwritten, moved, or silently reset. Preserve
+  startup validation of mining hours, proxy and automatic-claim preferences.
 - `SettingsManager.update_settings()` validates every field before writing any: a
   `ValueError` leaves settings unchanged, prints no change lines, and skips save,
   broadcast and refresh. `InventoryFilterSettings.validate_update()` is shared with
@@ -415,7 +486,8 @@ lang/                # Translation JSON files (20 languages)
   Regressions: `test_rejected_update_writes_prints_and_saves_nothing` and
   `test_failed_save_restores_every_field_and_defers_effects`.
 - Persist `mining_opt_ins_revision` atomically with the account-link override and
-  followed-channel option. Return both flags and the revision together. The dashboard
+  followed-channel and small-streamer options. Return all three flags and the revision
+  together. The dashboard
   accepts complete non-stale snapshots so late POST or socket updates cannot revert
   another tab's setting. Regressions live in `test_followed_channels*.py`.
 - `prefer_followed_channels` defaults false and accepts only booleans,
@@ -447,6 +519,10 @@ lang/                # Translation JSON files (20 languages)
 - Inventory filters (Status, Benefit Type, Game Search); Active/Upcoming/Expired use
   OR semantics; All / Linked / Not Linked narrows the result using Twitch-reported
   linkage, independently of mining eligibility. Finished opts claimed campaigns in.
+  Keep `gui.inventory.no_campaigns` for an empty inventory and
+  `gui.inventory.no_matching_campaigns` for campaigns hidden by filters.
+  Apply `gui.inventory.filters.search_placeholder` to `inventory-game-search`
+  and `gui.settings.search_games` to `games-filter` in Settings.
   Persist `inventory_filters.link_status`; migrate the previous `show_only_not_linked`
   checkbox before merging defaults. The older `show_not_linked` key stays ignored.
 - `allow_unlinked_campaigns` defaults false. Only explicit boolean true bypasses the
@@ -461,6 +537,20 @@ lang/                # Translation JSON files (20 languages)
   claim. A claim-ready websocket event preserves the claim ID and updates completion
   without triggering post-claim polling, history or notifications. A later linked
   inventory can claim the reward within the existing automatic-claim window.
+- For regular drops, keep in-flight and confirmed claims keyed by campaign and drop
+  across inventory replacements, never across accounts. Reconcile before publishing
+  and after an outstanding claim finishes. Only direct CurrentDrop or websocket
+  readings start the 60-second wait for a missing claim event. A later correction,
+  real claim ID, sign-out or shutdown cancels it. Request fresh inventory, never
+  construct a claim ID from minutes. Estimates, siblings and repeatable reward
+  grants are not proof of completion. During the event wait and the in-flight
+  automatic claim, keep the campaign eligible if a successor would open
+  (`claim_unlocks_next`), and rank it by that successor (`opens_after_claim`):
+  otherwise a re-plan or channel update in between ends Manual Mode and switches
+  channel. The confirmed claim then requests the games
+  update, not the completion. When the claim after a claim event fails, reload
+  inventory, which retries the claim, instead of resuming watching.
+  See `tests/test_drop_claim_correctness.py`.
 - Auto-claim defaults on. Resolve the campaign override first, then the game
   override, then the global setting. An explicit false overrides true. Key
   overrides by Twitch IDs and remove them when the user selects Inherit.
@@ -542,7 +632,29 @@ lang/                # Translation JSON files (20 languages)
   not echo submitted settings. Test Connection reports success only after saving.
   Preserve localized safe Help rendering and `tests/test_discord_*` coverage.
 - `notification_events` (`NotificationEventSettings`) selects alert events for both
-  providers: `drop_claimed` (default true) and `new_release` (default false). Only an
+  providers: `drop_claimed` (default true), `new_release`, `campaign_ending` and
+  `mining_problems` (default false). `NotificationTargets.enabled()`
+  (`src/services/notification_targets.py`) returns the enabled Telegram/Discord notifiers
+  for an event. Keep notification modules importable before the drop models;
+  importing the models eagerly in DiscordNotifier creates a cycle through BaseDrop.
+  `CampaignEndingAlerts` (`src/services/campaign_alert_service.py`) schedules
+  non-blocking delivery after GAMES_UPDATE builds wanted games. Drain it before
+  discarding account state or shutting down. It alerts once per account and wanted,
+  active campaign ending within 24 hours that still offers wanted rewards. Use the same
+  eligible drops as the Wanted Queue to decide whether to alert and count drops, keeping
+  each accepted delivery in `campaign_alerts.json` even if another provider is cancelled.
+  Ignore invalid timestamps, prune expired entries and redact failures to class names.
+  Coverage: `tests/test_campaign_ending_alerts.py`.
+  `HealthMonitor` (`src/services/health_monitor.py`) is an account-independent task
+  started beside `ReleaseService` in `Twitch.run()`. Once a minute, inside mining hours
+  only, it alerts once when `_AuthState.logged_in` has been false for 30 minutes or the
+  selected broadcast has had no successful watch for 15 minutes. Record successful
+  watch transport only while the original channel and broadcast are still current.
+  A stall reports recovery only after a successful watch on the same broadcast; switching
+  channels, going offline, logging out and pausing reset it quietly. Do not use the
+  transport timer as evidence that Twitch credited progress. Messages are
+  fixed English text; failures are logged by class name. Coverage:
+  `tests/test_health_monitor.py`. Only an
   explicit `drop_claimed: false` suppresses claim alerts; settings problems never block a
   claim. Partial updates merge; unknown keys or non-booleans fail before any write.
   Persist the event revision with the choices so late settings responses or broadcasts
@@ -576,11 +688,11 @@ progress to an ignored drop while the miner intentionally targets another reward
 6. **CHANNEL_SWITCH** - Select best channel to watch based on priority/ACL
 7. Loop between CHANNEL_SWITCH and periodic INVENTORY_FETCH (hourly)
 
-Only the two "nothing to mine" IDLE entries (`change_state(State.IDLE, idle_watch=True)`: no campaigns, and no channel in CHANNEL_SWITCH) start idle watching. Leaving IDLE must go through `change_state`, never a bare `self._state` assignment, so the idle loop stops and releases its channel. With `watch_slots` 2, `change_state` then runs `_side_watch_step()`, which starts idle watching in side mode next to drop mining (see Idle Watching).
+Only the three "nothing to mine" IDLE entries (`change_state(State.IDLE, idle_watch=True)`: no campaigns, no channel in CHANNEL_SWITCH, and a failed inventory reload that began in such an IDLE) start idle watching. Leaving IDLE must go through `change_state`, never a bare `self._state` assignment, so the idle loop stops and releases its channel. With `watch_slots` 2, `change_state` then runs `_side_watch_step()`, which starts idle watching in side mode next to drop mining (see Idle Watching).
 
 ### Authentication and integrated browser login
 
-- Current source builds prefer `LoginFirefox` when Firefox 143 or newer is available.
+- Since v2.7.1, Docker builds prefer `LoginFirefox` when Firefox 143 or newer is available.
   Check the version under the browser UID before opening the sign-in window. Alpine
   Chromium can reject fresh Twitch login as unsupported. The image includes both:
   Firefox handles manual sign-in, Chromium retains SDK issuance and renewal over a
@@ -664,11 +776,26 @@ Only the two "nothing to mine" IDLE entries (`change_state(State.IDLE, idle_watc
   bounded retries and same-account/freshness validation. Mining GraphQL stays in
   Python. Preserve safe-read retry rules; never replay ambiguous mutations.
 - Resolve the current `SessionTransport` proxy at each `OwnedChromium` launch for
-  server SDK issuance and renewal. Accept one HTTP or HTTPS proxy endpoint and put
-  only its address in the browser arguments. Supply Basic credentials over the owned
-  browser control channel only for challenges from that proxy. Keep credentials out
+  server SDK issuance and renewal. Accept one HTTP, HTTPS or SOCKS5 (`socks5`,
+  `socks5h`) proxy endpoint and put only its address in the browser arguments
+  (`socks5h` becomes `socks5`; Chromium resolves hostnames at a SOCKS5 proxy). Reject
+  SOCKS with credentials: Chromium cannot authenticate to SOCKS. Supply Basic
+  credentials over the owned browser control channel only for challenges from an
+  HTTP(S) proxy. Keep credentials out
   of process arguments, diagnostics and the interactive browser. The embedded
-  sign-in browser and desktop helper follow their own network routes.
+  sign-in browser and desktop helper follow their own network routes. A rejected
+  setting (such as SOCKS4) raises `CONFIG` with reason `proxy`, and the dashboard's
+  proxy Verify rejects the same URLs through `BrowserProxy.from_setting`.
+- aiohttp sends only HTTP proxies per request (`proxy=`). A SOCKS5 setting with a host
+  and port goes into the session's `aiohttp-socks` connector instead
+  (`src/utils/proxy.py`, remote DNS); `SocksConnector` (`src/utils/socks.py`, imported only
+  when a SOCKS proxy is set) turns aiohttp-socks errors into
+  aiohttp connection and timeout errors so retry loops and the websocket backoff handle
+  them. The miner side passes SOCKS credentials on; renewal and Verify reject them.
+  `HTTPClient.get_session()` and `SessionTransport` build a new session when the
+  SOCKS setting changes, share the cookie jar, and keep the old session open until
+  `close()` for requests and websockets still using it. The websocket reads the
+  proxy and session on each connect attempt. Coverage: `tests/test_socks_proxy.py`.
 - On POSIX, `OwnedChromium` (renewal/SDK issuance, run as root) uses
   `--remote-debugging-pipe` and never opens a DevTools TCP port: CDP has no
   authentication, and the `tdm-browser` login UID shares loopback. A small exec
@@ -772,6 +899,9 @@ Only the two "nothing to mine" IDLE entries (`change_state(State.IDLE, idle_watc
   as the default. On macOS, users must quit the helper-owned browser instance to flush
   its profile. Keep the release-ready README, installation examples, login guide, and
   generated release-note instructions consistent with these behaviors.
+- Desktop helper cleanup waits for browser children to release temporary profile
+  files. Keep retries bounded and cancellation-safe. Report `HELPER_PROFILE_CLEANUP`
+  if the profile remains, without exposing its path. See `tests/test_login_helper.py`.
 - The helper's optional `--ca-file PATH` adds CA certificates for its TDM connection
   only, through `HelperHTTP.trust()`: system trust via truststore plus the file's
   certificates. Verification and hostname checks stay on. It is mutually exclusive
@@ -864,6 +994,16 @@ Only the two "nothing to mine" IDLE entries (`change_state(State.IDLE, idle_watc
   covers positive remaining time, exact query cadence, failed watches and stale streams.
 - Twitch reports authoritative progress through User.Drops websocket events and GraphQL
   Inventory/CurrentDrop. Distinguish those readings from dashboard estimates and mocks.
+- `DropStall` uses accepted CurrentDrop polls, not another timer or request. Require ten
+  continuous minutes of unchanged real minutes for the same regular drop and broadcast.
+  Failed watches, missing/stale readings, progress changes (including websocket
+  corrections) and long gaps break the series. Preserve explicit picks, manual mode and
+  pending state changes. Rank eligible alternatives normally and retain every concurrent
+  mineable drop. A 30-minute return delay is local to that drop and broadcast; it must
+  never block offline failover, a new opportunity, or a user selection. Three consecutive
+  failed watches on the trial broadcast release the delay and allow one guarded return
+  to the original broadcast. Keep this out of the estimate limit, reward ledger and
+  watch-health alerts. See `tests/test_stall_switch.py`.
 - `DropsCampaign.progress_revision` advances on every `TimedDrop.update_minutes()`
   observation, including unchanged values, and before awaiting notification work on a
   successful claim transition. Sibling progress shares this revision. CurrentDrop polling
@@ -876,7 +1016,7 @@ Only the two "nothing to mine" IDLE entries (`change_state(State.IDLE, idle_watc
   Playlist/transport, lifecycle, and controlled-clock regressions live in
   `tests/test_playlist_watch.py`, `tests/test_watch_transport.py`, and
   `tests/test_watch_poll_cadence.py`.
-- Since v2.7.0, a sitewide watch-based Open Reward Campaign maps one group to a drop in `RewardCampaign`.
+- Since v2.7.0, a watch-based Open Reward Campaign maps one group to a drop in `RewardCampaign`.
   An actionable `CLAIMABLE` group takes priority. Other started groups are ranked by availability: mineable now,
   then waiting for the next window, then at the goal inside an open window; then unstarted
   groups that can be mined, then finished ones (`CLAIMED`/`FULFILLED`). Twitch grants a reached goal and keeps it `IN_PROGRESS`, so it
@@ -955,7 +1095,22 @@ Only the two "nothing to mine" IDLE entries (`change_state(State.IDLE, idle_watc
   Recheck the watched broadcast before applying each reward reading after an awaited
   notification.
   Inventory shows Twitch's `grantCount` as "Times earned" (`reward_grants`; no total is available).
-  Regression coverage: `tests/test_reward_campaigns.py`, `tests/test_reward_channel_choice.py`
+  A game-specific campaign (`isSitewide` is `false`; any other non-boolean value is skipped)
+  uses the same model. Twitch has no usable channel field for it: `summary` names the channel as
+  `/login` when only one streamer counts (`RewardCampaign.named_channels`). Such a campaign gets
+  `allowed_channels` and uses the ACL path without the drops flag. An unresolved name, a
+  missing summary, or text that only looks like a channel (`UNREAD_CHANNEL`) skips the campaign;
+  never open it to every channel. Without a
+  name it needs a drops-enabled channel (`skips_drops_flag`), as a regular campaign does.
+  Resolved logins stay in `InventoryService._reward_channels` until the cache is cleared, so a
+  reload sends no lookup. Named channels use `Channel(verify_drops=True)`: a stream check cannot
+  see the flag, and assuming it would prefer the streamer for another game's drops, so
+  `AvailableDrops` is asked when the streamer is live. A failed check never takes the channel
+  offline, and an empty answer keeps a flag the directory confirmed for the same broadcast and
+  game. A regular campaign's object for the same channel wins in CHANNELS_FETCH. A live named
+  channel ranks as ACL only while it can earn its reward (`ChannelService._ranks_as_acl`).
+  Regression coverage: `tests/test_reward_campaigns.py`, `tests/test_game_reward_campaigns.py`,
+  `tests/test_reward_channel_choice.py`
   and `tests/test_reward_grants_frontend.py`.
 
 ### GraphQL Operations
@@ -972,10 +1127,20 @@ Persisted operations are defined in `src/config/operations.py` as `GQL_OPERATION
 - **AvailableDrops** - Check which campaigns a channel qualifies for (badge validation)
 - **NotificationsDelete** - Delete Twitch notifications
 
-Open Reward Campaigns use four raw `GQLRawQuery` operations, `REWARD_CAMPAIGNS_QUERY`,
-`REWARD_PROGRESS_QUERY`, `REWARD_HINTS_QUERY` (optional window and badge hints) and
-`REWARD_COMPLETED_QUERY` (optional completed list); the two optional ones run concurrently,
-each with its own 5 s timeout. They have no persisted hashes.
+Open Reward Campaigns use six raw `GQLRawQuery` operations, `REWARD_CAMPAIGNS_QUERY`,
+`REWARD_PROGRESS_QUERY`, `REWARD_HINTS_QUERY` (optional window and badge hints),
+`REWARD_COMPLETED_QUERY` (optional completed list), `REWARD_ARTWORK_QUERY` (only for
+missing artwork) and `REWARD_CHANNELS_QUERY` (only for named channels not resolved yet). Run the optional queries concurrently with individual 5 s timeouts.
+Keep artwork separate from progress and catalog reads. Match by campaign, group and
+reward ID; prefer public Twitch CDN thumbnails, then banners, then campaign images.
+Artwork failures must not remove campaigns. These operations have no persisted hashes.
+
+Regular inventory reads are all-or-nothing. A failed required read or details batch
+keeps the last complete snapshot and healthy channel, or waits in IDLE on first load.
+Maintenance retries after two minutes, doubling to the configured refresh interval.
+Preserve queued policy, selection, offline and exit events. The larger service-error
+retry budget applies only to inventory reads, never to claims or other mutations.
+Keep optional reward discovery separate. See `tests/test_gql_resilience.py`.
 
 ### Channel Selection Priority
 
@@ -984,8 +1149,16 @@ each with its own 5 s timeout. They have no persisted hashes.
 3. Game priority order (from settings)
 4. More wanted campaigns progressable on the channel, at equal priority and ACL status
    (`ChannelService.get_selection_priority()`, also used by `should_switch()`)
-5. Viewer count (descending)
+5. Viewer count (descending; ascending with `prefer_small_streamers`)
 6. Maximum 198 channels tracked simultaneously
+
+`prefer_small_streamers` (default false, StrictBool) flips only the viewer tie-break,
+using current counts at discovery and automatic replacement. Keep offline channels
+last among equally ranked channels. Preserve the followed-channel tie-break and do not
+switch away from an eligible channel based only on viewer counts. Reserve one tracking
+slot for the eligible watched stream without promoting it in selection order. A tracked
+channel event must not preempt an already-queued opt-in automatic selection. Coverage:
+`tests/test_prefer_small_streamers.py`.
 
 ### Maintenance Task
 
@@ -1051,7 +1224,8 @@ login_text = _.t["login"]["status"]["logged_in"]  # Returns "Logged in"
 - **src/config/settings.py** - Application settings with JSON persistence
 - **src/exceptions.py** - Custom exceptions (MinerException, ExitRequest, RequestException, RequestInvalid, WebsocketClosed, LoginException, CaptchaRequired, GQLException, GQLServerError)
 - **src/drop_history.py** - Claimed-drop history store (`DropHistory`) with atomic JSON
-  persistence, filtering, stats, and CSV export; recorded on every successful drop claim
+  persistence, filtering, stats, and CSV export. Record confirmed regular claims before
+  the first dashboard or notification await. Keep numbered reward grants separate.
 - **src/utils/** - Helper utilities (string_utils, json_utils, async_helpers, rate_limiter, backoff)
 - **src/i18n/** - Internationalization package with TypedDict schema and Translator class
   - **translator.py** - Translator class with typed translation schema (Translation TypedDict)
@@ -1059,7 +1233,6 @@ login_text = _.t["login"]["status"]["logged_in"]  # Returns "Logged in"
 - **lang/** - Translation JSON files for 20 languages (English.json is the single source of truth)
 - **src/version.py** - Version string
 - **src/web/app.py** - FastAPI application with REST API and Socket.IO
-- **src/web/managers/cache.py** - ImageCache for campaign artwork caching
 - **web/** - Frontend assets (index.html, static/app.js, static/styles.css)
 
 ## Development Commands
@@ -1076,14 +1249,8 @@ source env/bin/activate
 ### Running the Application
 
 ```bash
-# Run from source (remember to activate venv first!)
+# Run locally for development only (activate venv first!)
 source env/bin/activate && python main.py
-
-# With verbose logging (stackable: -vv, -vvv)
-source env/bin/activate && python main.py -v
-
-# Create data dump for debugging
-source env/bin/activate && python main.py --dump
 
 # Access the web interface at http://localhost:8080
 ```
@@ -1184,9 +1351,11 @@ protocol rejection; preserve rejection and target-cleanup assertions.
 - `.github/workflows/contributors.yml` credits the human author of each pull request
   merged into `main`, including linked pull request numbers in the alphabetically sorted
   Contributors table in `README.md`.
-- The contributor workflow runs with write access through `pull_request_target`. It must
-  only check out and execute trusted code from the default branch; never fetch or run
-  pull request head code in that workflow.
+- The contributor workflow runs after pushes to canonical `main` and can be run
+  manually on `main`. Only its guarded job can write contents; it checks out trusted
+  `main` and queries GitHub's paginated merge metadata for the author, never fetching
+  or executing pull request heads. Reconcile missing entries idempotently; preserve
+  credits from before the replay cutoff. Push normally; never force-push.
 - Keep the contributor table header and the `<!-- contributors:start -->` and
   `<!-- contributors:end -->` markers in `README.md`; the updater fails closed if the
   table header or either marker is missing, duplicated, or malformed.
@@ -1210,8 +1379,10 @@ protocol rejection; preserve rejection and target-cleanup assertions.
   and authentication guides. Prepare versioned frontend cache keys through the
   authorized release workflow before deployment.
   Keep current Docker/helper examples and Settings-tab paths aligned in release
-  documentation. Distinguish historical release behavior from current features and
-  disclose host-name migration requirements without claiming live Twitch acceptance.
+  documentation. Check that the release notes heading, Docker pins and all four
+  helper archive names refer to the same release, including patch updates.
+  Distinguish historical release behavior from current features and disclose host-name
+  migration requirements without claiming live Twitch acceptance.
   When a feature ships, replace its source-only or Unreleased labels in public guides;
   retain accurate version-of-introduction statements for historical features.
 - `.github/workflows/github-release.yml` verifies the existing tag against the
@@ -1228,9 +1399,8 @@ protocol rejection; preserve rejection and target-cleanup assertions.
 
 ### Manual Testing
 
-1. Run with `-vvv` for maximum verbosity (levels: -v, -vv, -vvv, -vvvv)
-2. Check log files in `./logs/` directory
-3. Monitor web GUI console output and browser developer tools
+1. Check log files in `./logs/` directory
+2. Monitor web GUI console output and browser developer tools
 
 ## Web GUI Architecture
 
@@ -1240,7 +1410,7 @@ The application uses a web-based interface accessible via browser:
 
 **src/web/gui_manager.py** - WebGUIManager class:
 
-- Managers: StatusManager, ConsoleOutputManager, ChannelListManager, CampaignProgressManager, InventoryManager, LoginFormManager, SettingsManager, CacheManager
+- Managers: StatusManager, ConsoleOutputManager, ChannelListManager, CampaignProgressManager, InventoryManager, LoginFormManager, SettingsManager
 - Uses WebSocketBroadcaster to push real-time updates to connected clients via Socket.IO
 - Pure async/await implementation
 
@@ -1278,8 +1448,9 @@ The application uses a web-based interface accessible via browser:
 - `console_output` - New log lines
 - `channel_add/update/remove` - Channel list changes
 - `points_update`, `points_paused_update`, `points_output` - Points tab state, the channel points pause and its log lines
+- `points_bets` (the logged-in account's whole bet list), `points_bet` (one new or changed bet record) - the bet list of the History tab
 - `drop_progress` - Drop mining progress
-- `campaign_add` - New campaign added
+- `inventory_batch_update` - Full inventory after a reload or policy change
 - `login_required` - Prompt for credentials
 - `settings_updated` - Settings changed
 
@@ -1305,9 +1476,14 @@ The application uses a web-based interface accessible via browser:
   pull current base images and bypass cached package-install layers.
   Copy noVNC browser assets from a separate stage; the application's authenticated VNC
   proxy replaces websockify, so its unused server dependencies stay out of the runtime.
+- Copy the repository `LICENSE` to `/app/LICENSE` in the runtime image. Keep the same
+  notice in native helper archives. Helper builds use the locked truststore version,
+  so check the lock as well as the image when updating TLS dependencies.
 - Installs dependencies from `pyproject.toml`, then removes installed pip and its vendored
   modules; Python's bundled `ensurepip` bootstrap wheel remains. Dependency changes
   require rebuilding the image.
+- Compiles the standard library and `src/` to bytecode during the build. The base image
+  ships none, and `PYTHONDONTWRITEBYTECODE` stops Python from adding it at runtime.
 - Runs under `tini` as its entrypoint so orphans such as browser helpers are reaped
   even without Docker's `--init`. Python must not become PID 1: it never reaps orphans,
   and the zombies eventually exhaust the container's task limit (issue #212). Keep the
@@ -1335,11 +1511,12 @@ The application uses a web-based interface accessible via browser:
 ## Project Scope
 
 This is a hobby project for personal use on the user's own hardware and home network.
-Support is limited to that setup and is provided on a best-effort basis. VPS, cloud,
-other third-party hosting environments, and services operated for other users are
-outside the support scope. Remote dashboard access and Docker support do not expand
-that deployment scope. Keep the README disclaimer and contribution guidance consistent
-with this policy when reviewing proposals or documenting deployment options.
+Best-effort support is limited to Docker deployments, whether using the published
+image or a locally built Docker image. Running the miner directly with Python is for
+development and testing only. VPS, cloud, other third-party hosting environments,
+and services operated for other users are outside the support scope. Remote dashboard
+access and the separate desktop sign-in helper do not expand that deployment scope.
+Keep the README, public guides, and contribution guidance consistent with this policy.
 
 **Supported:**
 
@@ -1351,6 +1528,7 @@ with this policy when reviewing proposals or documenting deployment options.
 
 **NOT supported:**
 
+- Direct Python deployment of the miner
 - Multi-account support
 - Channel points mining while a drop can be mined with one slot, on a channel drops can use or with drops on, or on channels the user did not list
 - Desktop GUI
@@ -1360,10 +1538,10 @@ with this policy when reviewing proposals or documenting deployment options.
 `IdleWatchService` (`src/services/idle_watch.py`) watches the channels in the
 `idle_channels` setting (lowercase logins, at most 20, validated by
 `IdleChannelSettings`). In main mode (one slot, `watch_slots` 1) it runs only after
-the two "nothing to mine" IDLE entries; any state change stops it and releases its
+the three "nothing to mine" IDLE entries; any state change stops it and releases its
 channel. With one slot it never claims, shares or watches for points while a drop can
-be mined, and in both modes never on a channel drops can use: in main mode a pick that
-`can_watch()` accepts goes to CHANNEL_SWITCH before it is watched. Claims and shares also need `is_mining_time()`.
+be mined, and in both modes never on a channel drops can use: in main mode, when
+`can_watch()` accepts any live listed channel, the tick goes to CHANNEL_SWITCH before it watches anything. Claims and shares also need `is_mining_time()`.
 Other code reaches the service through the public `Twitch.idle_watch`. The channel
 points options (`PointsSettings` in `src/config/settings.py`) are read on each step.
 The dashboard side is the `points` tab (between History and Settings): `#points-tab`
@@ -1397,7 +1575,9 @@ live in `gui.points`, translated in every locale.
   reload (`KEEP_EVENTS_STATES`: INVENTORY_FETCH, GAMES_UPDATE, CHANNELS_CLEANUP) stops
   the loop with `keep_events=True`, so the reload every 30 minutes neither leaves the
   chat nor drops the topics and armed bets; INVENTORY_FETCH never starts side mode (it
-  only keeps a running one), because GAMES_UPDATE pauses it seconds later. Any other
+  only keeps a running one), because GAMES_UPDATE pauses it seconds later. A reload that
+  fails during main mode returns straight to IDLE with idle watching while no tracked
+  channel can be mined and no dashboard pick waits, so it keeps them too. Any other
   state entered while the loop is down (CHANNELS_FETCH, which needs the topic room,
   CHANNEL_SWITCH without a side loop, IDLE without idle watching, EXIT) reaches a full
   `stop()`, which ends them; so do `stop_all()` (auth change) and
@@ -1414,10 +1594,33 @@ live in `gui.points`, translated in every locale.
   PointsEvents.most_topics(n)) // TOPICS_PER_CHANNEL - n` for n listed logins (157 for
   20), so the listed channels, their stream topics and every event topic fit the pool;
   with 1 slot it stays `MAX_CHANNELS`. Side candidates (`side_candidate()`) are live
-  listed channels with `drops_enabled` False (A1: the AvailableDrops check of
-  `track()`), not `can_watch()`, not `watching_channel` (by id), and whose broadcast has
-  an AvailableDrops answer with an empty or null `viewerDropCampaigns`: any campaign,
-  earnable or not, may be credited drop progress that the drop code does not track.
+  listed channels, not `can_watch()`, not `watching_channel` (by id), and whose broadcast has
+  an AvailableDrops answer without a blocking campaign (`_blocking()`, owner decision
+  2026-12-09): a blocking id maps through `_campaigns` to a campaign whose `game` is in
+  `wanted_games`, whose game is not special (`Game.is_special()`), and that
+  `can_earn(channel, ignore_channel_status=True)`. `_side_drops` keeps the campaign ids,
+  judged at each check because `wanted_games` changes at every inventory reload. Unknown
+  ids and special-category campaigns (Twitch-wide drops such as Recap), other games and
+  finished campaigns do not block; whether Twitch credits their progress to the second
+  watch is untested and accepted. The stream's drops flag alone does not block: `track()`
+  sets it for any earnable inventory campaign (also Recap or an unmined game), so a channel
+  with the flag gets an AvailableDrops read and `_blocking()` decides; drop mining keeps
+  using the flag. After "clear cache" `_campaigns` and `wanted_games` are empty until the
+  inventory reload ends, so nothing blocks in that window (`shortcut:` at `_blocking()`).
+  `_store_side_drops(channel, broadcast, campaigns, now)`
+  stores `(campaign ids, read time, "Game: campaign" names)` and logs the names (INFO, only on
+  a change; marked `shortcut:`: kept for the first live check of the Recap case, then debug).
+  Why a channel is no pick: `_side_reason(channel)` returns one `SIDE_REASONS` key
+  (`mining_hours`, `offline`, `banned`, `drop_channel`, `drops_usable`,
+  `campaign`, `check_failed`, `not_checked`; `visited_or_limit` counts candidates `pick()`
+  passed over), the same order and the same drop checks as `side_candidate()`
+  (`_drops_reason()`). Each tick `_note_side_idle()` logs a channel's changed reason (DEBUG)
+  and, while `pick()` returns None, sets `side_idle` (`{key: count}`, null while the slot
+  watches or outside side mode; `_forget_side_idle()` at `stop()` and `enter()`)
+  and writes the `side_idle` points log line when it changes; `_log_side_stop()` writes
+  `side_stopped` with the translated reason when a side watch ends by itself, `side_again`
+  when that channel is picked again. Texts: `gui.points.side_reason_<key>`, `side_idle_status`,
+  `side_idle`, `side_idle_none_live`, `side_stopped`, `side_again`, `side_reason_count`.
   `track()` reads it for a new live channel (`_check_drops()`, one `fetch_drop_campaigns()`
   that sets the drops flag and seeds the answer); `_read_side_drops()` reads it per
   broadcast in the side tick (inside `private_gql_discovery`), again after
@@ -1439,8 +1642,9 @@ live in `gui.points`, translated in every locale.
   hands a channel to drops (`_hand_to_drops` is main mode only), does not touch the
   status line or the drop panel, and the Points row of `side_channel` has `"side": true`
   ("Watching (second slot)"). It doubles the video requests (playlist, segment HEADs,
-  spade) and has not run live: whether Twitch credits points and drop progress for two
-  concurrent watches is unverified.
+  spade). It has run live in one case only (a stream that listed just a Twitch-wide
+  campaign): whether Twitch credits points and drop progress for two concurrent watches
+  is unverified.
 - Visits: each live listed channel gets one visit of `IDLE_VISIT_SECONDS` per
   broadcast, then the first live channel in priority order is watched.
   `WatchPriority` (`src/services/idle_points.py`) orders live channels by
@@ -1448,7 +1652,7 @@ live in `gui.points`, translated in every locale.
   unknown balances last, `subscribed` by multiplier sum). For that pick,
   `WatchPriority.first()` keeps `watched` with `points_low`/`points_high` while it is
   live and the first channel's balance beats its own by at most `SWITCH_MARGIN` (1000),
-  both balances known, so crossing balances do not switch the watch every tick. With `idle_streak_first` off
+  both balances known and both or neither a favorite, so crossing balances do not switch the watch every tick. With `idle_streak_first` off
   no visit is made and a visit in progress is dropped unrecorded. A visit is
   recorded only when it is done, ran its time or the broadcast changed; one cut short
   because its channel left the live list starts again. Banned channels are skipped; a
@@ -1495,41 +1699,68 @@ live in `gui.points`, translated in every locale.
   tick then runs `refresh_points()` again, at most `CLAIM_RETRIES` (2) times per
   watched channel, until the claim succeeds, the read shows no open bonus or the
   channel changes. A success or a channel change resets the count; after the last
-  retry only `claim-available` retries the claim.
+  retry only `claim-available` or the next `read_due` batch retries the claim.
 - Points read: `PointsReader` reads `ChannelPointsContext` for the live listed
-  channels other than `watched` (and not `can_watch()`) in one batch every
+  channels other than `watched` (and not `can_watch()`), plus `watched` last when no read
+  path read it since the last batch (`_fresh_ids`; its `claim-available` comes once and the
+  reload's quiet re-track reads nothing, so a lost one would stop its bonuses), in one batch every
   `POINTS_READ_SECONDS` (300). `apply_points()` (shared with `refresh_points()`) stores
   `balances` and `multipliers` (factor tuples), skips an answer whose
   `community.channel.id` names another channel, and claims an open bonus. A failed or
-  partial batch waits for the next read.
+  partial batch waits for the next read. `read_new()` runs first in the tick (`read_due()`
+  only when it sent no batch): one batch for every tracked listed channel without a read
+  since the start or `reset()` (an account change), offline ones too (`tracked_channels()`),
+  channels drops can use included. That is the exception to the `can_watch()` rule, a read
+  only (`claim()` still refuses their bonus). `apply_points()` calls `note_read()` for each
+  balance, by any read path; a channel left unanswered is retried after
+  `POINTS_READ_SECONDS`. It needs `active` and not paused, so with one slot and a mined
+  drop nothing is read.
 - Points tab state: `PointsManager` (`src/web/managers/points.py`) owns the last gain
   per login, the points log (`gui.points_log`, a `ConsoleOutputManager` with event
-  `points_output` and no logger echo) and the `points_update` broadcast, sent only when
+  `points_output` and no logger echo; like the main console, `ConsoleOutputManager` keeps
+  at most 1000 lines and drops lines older than `max_age_seconds` (86400, by `clock`) at
+  each `print()` and `get_history()`) and the `points_update` broadcast, sent only when
   the state changed: `{"paused", "active", "channels": [{"login", "name", "live",
-  "balance", "last_gain": {"points", "reason", "at"} | null, "side"}]}` (`side`: the
-  channel side mode watches);
-  `initial_state.points` adds `log`. The service calls `gui.points.log(key, **values)`
+  "balance", "stored", "last_gain": {"points", "reason", "at"} | null, "side",
+  "watching"}], "side_idle": {reason key: count} | null}` (`side`: the
+  channel side mode watches; `stored`: `balance` is the last sample of `PointsHistory`
+  because the channel has no read yet, shown greyed and used by nothing else;
+  `side_idle`: `IdleWatchService.side_idle`, the listed channels per `SIDE_REASONS` key
+  while the second slot watches nothing, else null);
+  `initial_state.points` adds `log`, `history` and `bets`. `bet_changed(record)` emits
+  `points_bet`, `refresh_bets()` emits `points_bets` (at login and on an account change).
+  The service calls `gui.points.log(key, **values)`
   with a `points.log.*` key (translated in every locale) and
   keeps its English INFO line.
 - Points history (`PointsHistory`, `src/services/points_history.py`, owned by the service
   as `history`): `data/points_history.json`, `{"version": 1, "user_id", "channels":
   {"<channel id>": {"login", "samples": [[unix seconds, balance]], "gains": {category:
-  points}, "bets": {"won", "lost", "refunded", "points_won"}}}}`, written like
+  points}, "bets": {"won", "lost", "refunded", "points_won"}, "since": unix seconds}}}`
+  (`since`: when the entry was created; absent in an older file, which the dashboard shows as
+  "Since the points history began"), written like
   `idle_visits.json` (one account: `use_account()` clears it for another one; a file that
   cannot be read, parsed or has a wrong top level, version or `user_id` is never
   overwritten, one warning with the exception type only, recording continues in memory;
-  bad channel entries are skipped with a count). Bounds: 288 samples per channel, 20
-  channels, channels not in `idle_channels` dropped at `save()`. A sample is added by
-  `IdleWatchService.record_balance()` when a listed channel's balance changes (the
-  `points-earned` message and `apply_points()`): unchanged is skipped, one in the
+  bad channel entries are skipped with a count). Bounds: 30 days of samples per channel
+  (`_thin()`: every 5 minutes for the last 24 hours, the last sample of each hour before
+  that, nothing older than 30 days, the newest sample always kept; applied at load and on
+  each sample), 20
+  channels, channels not in `idle_channels` dropped at `save()`. `last_balance(login)` gives
+  the newest stored balance for the Points tab. A sample is added
+  when a listed channel's balance changes (`IdleWatchService.record_balance()` from
+  `apply_points()`, and `_points_earned()` from a `points-earned` message): unchanged is skipped, one in the
   same 5-minute slot (`time // 300`) as the last sample updates its balance and keeps
-  its time, so there is one sample per slot. Gains: each `points-earned` of a listed channel adds `total_points` to `watch`
+  its time, so there is one sample per slot. Gains: each `points-earned` of a listed channel
+  (tracked, or known to the history by id; also while idle watching is not active, which
+  then saves the history on the 5-minute limit) adds `total_points` to `watch`
   (any reason containing WATCH), `bonus` (CLAIM), `raid`, `streak` (WATCH_STREAK) or
   `other`; a reason containing PREDICTION adds nothing (the result message counts it).
   `bet` and the bet counts come from `Predictions.process_result()` for bets TDM placed
-  (`_placed` keeps the stake): `bet` is the net (WIN `points_won - stake`, LOSE
+  (the `BetLog` record keeps the stake; `_placed` only holds ids until their result and no
+  longer gates results): `bet` is the net (WIN `points_won - stake`, LOSE
   `-stake`, REFUND 0; the only gain that may be negative), `bets.points_won` the gross
-  payout. `save()` runs from the idle tick, only when changed and at most once a minute;
+  payout. `save()` runs from the idle tick, only when changed and at most every 5 minutes
+  (`SAVE_INTERVAL_SECONDS` 300; `process_result()` also forces `save_history()`);
   `save_history()` forces it (still never over a damaged file) at the end of every loop
   run and from `Twitch.shutdown()`. A failed write is retried with one warning per
   failing streak. The dashboard gets `initial_state.points.history`
@@ -1590,8 +1821,9 @@ live in `gui.points`, translated in every locale.
   and points are not paused: `predictions-channel-v1.<id>` (`predictions_enabled`) and
   `community-moments-channel-v1.<id>` (`claim_moments`) for every live listed channel,
   `predictions-user-v1.<user>` while any of them has predictions on or a sent bet has no
-  result yet (`Predictions.open_bets`, kept until the result, an account change or a
-  restart, refused bets included), and
+  result yet (`Predictions.open_bets`: `_placed` ids, kept until the result, an account change
+  or a restart, refused bets included, or a pending `BetLog` record of the account, which
+  survives a restart; see `has_pending()`), and
   `raid.<id>` (`follow_raids`) for `watched` only (the side channel in side mode). A turned-off option, an offline or
   unlisted channel or a new pick drops its topics on the next tick; `stop()` (right away,
   so the next state has the room; not with `keep_events=True`, see the reload above) and
@@ -1601,14 +1833,21 @@ live in `gui.points`, translated in every locale.
   next update arms it again. New topics never take the slots of the stream topics of
   listed logins not tracked
   yet (`_room()`); topics that do not fit, or a pool `MinerException`, log
-  `points.log.topic_limit` once until all fit again.
+  `points.log.topic_limit` once until all fit again. When the stream topics of newly
+  tracked channels do not fit, `track()` gives up all event topics first
+  (`events.make_room()`) and calls `sync()` right after, which restores what fits.
 - Every event action re-checks at send time with `may_act(channel, setting)`: loop
   active, not points-paused, the bool option on, the channel live in `live_channels()`
   (listed, not banned), `is_mining_time()`, not `can_watch()` and in side mode
   `side_candidate()`. Raids also need
   `idle_watched()` (the loop's pick, still watched). Raid, moment and prediction ids are
   used up before sending (newest `EVENTS_KEPT` kept, cleared on an auth change), so a
-  repeated message, failure or unknown outcome is never resent. `JoinRaid`,
+  repeated message, failure or unknown outcome is never resent. The same checks run once
+  more when the request's turn in the queue comes: `dispatch_guard()` gives the operation a
+  `DispatchGuard` (`points_common.py`) as `dispatch_allowed`, which also refuses after an
+  auth change (`_logins`). A request that never passed it was not sent: `send()` returns
+  `NOT_SENT`, nothing goes to the points log, `forget()` frees the id for a later message,
+  `BetLog.withdrawn()` drops the bet's record, and a share gets its attempts back. `JoinRaid`,
   `CommunityMomentCallout_Claim` and `MakePrediction` are `single_attempt`: a top-level GQL error raises `GQLException`
   when every error names a refusal (Twitch's `IntegrityCheckFailed` on JoinRaid), else
   `GQLServerError` (a message in `SERVER_ERRORS` of `src/api/gql_client.py`, such as
@@ -1658,8 +1897,11 @@ live in `gui.points`, translated in every locale.
   net. Bad counts count as 0. `prediction_min_odds` is the only float option, stored as a float rounded to 2
   decimals by `PointsSettings.normalize()` (load, API, manager and save), and accepts an int or a float, not a
   bool; otherwise `bet_skipped`, except when `may_act` refuses (only an INFO
-  line). The fired event leaves `_latest`. Every sent bet is kept in `_placed` before
-  sending. A reply whose `makePrediction.error` is not null is `bet_failed`, as is a
+  line). The fired event leaves `_latest`. `bet()` first writes the bet to the
+  `BetLog` (`bet_log.sending()`, on disk before sending; without a logged-in user or when the
+  write fails there is no bet, the points log gets `bet_not_recorded`), then keeps the id in
+  `_placed`; a restart finds it through `bet_log.has()`, so an event with any record is never
+  bet on again. A reply whose `makePrediction.error` is not null is `bet_failed`, as is a
   plain `GQLException`; any other send failure (`GQLServerError`, timeout, connection,
   unconfirmed HTTP reply) is `bet_unknown`. `PredictionStrategy.choose()` needs two outcomes; counts that are not
   positive ints count as 0; ties keep the first; `smart` takes the two outcomes with the
@@ -1667,7 +1909,20 @@ live in `gui.points`, translated in every locale.
   (no users counts as even), bets the one of the two with fewer points (a tie keeps the
   earlier), else `most_voted` over all outcomes. Results of sent bets (`prediction-result`
   WIN/LOSE/REFUND, kept until an auth change) go to the points log while the user topic
-  is subscribed.
+  is subscribed; `process_result()` counts one only when `bet_log.ended()` accepts it (a
+  known event of this account without a result), so it works after a restart and once.
+- Bet log (`BetLog`, `src/services/bet_log.py`, owned by the service as `bet_log`, built
+  before `events`): `data/bets.jsonl`, JSON lines `sending` (account, channel, title,
+  outcome, stake, odds, `placed_at`), `placed` or `refused`, and `result` (WIN, LOSE or
+  REFUND, `points_won`, `ended_at`), folded per event id at load. Appended before the bet
+  is sent; a failed write sets a flag and the next write rewrites the file atomically.
+  Load: invalid lines are skipped with a count; damage before the last line keeps the
+  original as `bets.jsonl.bad` and rewrites the file; a cut-off last line and records older
+  than 90 days (`BET_LOG_DAYS`) are dropped by the rewrite; an unreadable file or an
+  unsaveable `.bad` copy sets `_broken` (no write, `sending()` returns None, no bet).
+  `entries(user_id)` gives the account's non-refused records of the last 90 days, newest
+  first, at most 500, without `user_id`; `PointsManager` sends them as `points_bets` and
+  `initial_state.points.bets`.
 - Chat presence (`ChatPresence`, `src/services/chat_presence.py`, `join_chat`): the tick
   calls `follow(watched)` when `may_act(watched, "join_chat")`, else `follow(None)`;
   `follow()` and `_wanted()` match the channel by `id`, so a re-tracked Channel object
@@ -1720,6 +1975,9 @@ by drop ID. The History tab provides game/date filters, pagination, statistics, 
 and confirmed local deletion. Date-only filters mean midnight UTC; aware timestamps
 preserve their instant. CSV attachment names use UTF-8 percent encoding with an ASCII
 fallback. History text is defined in `gui.history` for every locale and rendered as text.
+Validate new entries before appending them. A missing Twitch reward name must not
+interrupt announcements or change eligibility. In v1 history, read null drop titles
+as empty strings and omit null reward names, keeping claim IDs and named rewards.
 The loader accepts UTF-8 with a BOM and preserves invalid or unsupported files as
 `.bad` backups with unique names. A failed read or backup disables writes for that
 run and leaves the original in place. Writes flush and sync a temporary snapshot
@@ -1748,7 +2006,11 @@ offsets, and translated UI behavior.
 - Inventory campaign names/dates appear once in the overview; equal campaign/drop
   headings are not repeated. The native disclosure button has an accessible campaign
   name and sits below the static linkage badge in card mode. Actions share the dates
-  row. Reserve equal overview geometry for linked/unlinked/no-action campaigns; never
+  row. With the unlinked mining override on, allow the same Add shortcut on unlinked
+  cards; do not change badges, filters, account-link actions or claim eligibility.
+  Stack Add above Link account, reserving the actual wrapped, translated label space
+  on other cards when both appear. Recheck eligibility if a campaign disappears.
+  Reserve equal overview geometry for linked/unlinked/no-action campaigns; never
   animate or imply clickability on the linkage status badge. Clicking non-interactive
   overview space toggles the card; links and buttons keep their own actions. Card mode
   deals cards round-robin into fixed column stacks (`inventoryColumnCount()` uses the

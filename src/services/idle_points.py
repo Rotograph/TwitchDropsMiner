@@ -68,18 +68,25 @@ class WatchPriority:
         return [c for c in order if stays(c)]
 
     @staticmethod
-    def first(order: list[Channel], current: Channel | None, mode: str, balances: Mapping[int, int]) -> Channel | None:
+    def first(
+        order: list[Channel], current: Channel | None, mode: str, balances: Mapping[int, int],
+        favorites: Collection[str] = (),
+    ) -> Channel | None:
         """The channel to watch after the visits: order[0], or current while it stays in order.
 
-        current stays only with points_low / points_high, while both balances are known and order[0]'s
-        beats current's by at most SWITCH_MARGIN, so balances that pass each other do not switch the
+        current stays only with points_low / points_high, while both or neither are favorites (logins),
+        both balances are known and order[0]'s beats current's by at most SWITCH_MARGIN, so balances that pass each other do not switch the
         watch back and forth on every tick.
         """
         if not order:
             return None
         best = order[0]
         kept = next((c for c in order if c == current), None)
-        if mode in ("points_low", "points_high") and kept is not None and kept.id in balances and best.id in balances:
+        if (
+            mode in ("points_low", "points_high") and kept is not None
+            and kept.id in balances and best.id in balances
+            and (kept.login in favorites) == (best.login in favorites)
+        ):
             lead = balances[kept.id] - balances[best.id]
             if (lead if mode == "points_low" else -lead) <= SWITCH_MARGIN:
                 return kept
@@ -87,7 +94,9 @@ class WatchPriority:
 
 
 class PointsReader:
-    """Every POINTS_READ_SECONDS, read ChannelPointsContext of the other live listed channels in one batch.
+    """Every POINTS_READ_SECONDS, read ChannelPointsContext of the live listed channels in one batch (the watched
+    one only when no read path read it since the last batch);
+    once per start or account change, read every tracked listed channel that has no read yet.
 
     Each answer updates the balance and multipliers and claims an open bonus (IdleWatchService.apply_points).
     A failed or partial batch is not retried before the next read.
@@ -97,27 +106,82 @@ class PointsReader:
         self._twitch = twitch
         self._service = service
         self._read_at: float | None = None
+        # channels with a read since the start or account change, and the last read_new that left one unanswered
+        self._read_ids: set[int] = set()
+        self._new_tried_at: float | None = None
+        # channels read by any path since the last read_due batch
+        self._fresh_ids: set[int] = set()
 
     def reset(self) -> None:
         self._read_at = None
+        self._read_ids.clear()
+        self._new_tried_at = None
+        self._fresh_ids.clear()
 
-    async def read_due(self, live: list[Channel], now: float) -> None:
-        if not self._service.active or self._service.points_paused:
-            return
-        # no read on a channel drops can use; the watched channel has its own reads and claim retries
-        channels = [c for c in live if c is not self._service.watched and not self._twitch.can_watch(c)]
-        if not channels or (self._read_at is not None and now - self._read_at < POINTS_READ_SECONDS):
-            return
-        self._read_at = now
+    def note_read(self, channel_id: int) -> None:
+        """A read of channel_id carried a balance, by any read path."""
+        self._read_ids.add(channel_id)
+        self._fresh_ids.add(channel_id)
+
+    async def _read(self, channels: list[Channel]) -> set[int]:
+        """Read channels in one batch; the ids that got an answer (an entry its own GQL error failed counts)."""
         ops: list[GQLRequest] = [
             GQL_OPERATIONS["ChannelPointsContext"].with_variables({"channelLogin": c.login}) for c in channels
         ]
+        bets = self._service.bets
         try:
             response = await asyncio.wait_for(self._service.gql(ops, "ChannelPointsContext"), POINTS_READ_TIMEOUT)
         except TimeoutError:
             logger.warning("Twitch request ChannelPointsContext timed out")
-            return
+            return set()
         answers = response if isinstance(response, list) else []
         # a short reply leaves the last channels for the next read
         for channel, answer in zip(channels, answers, strict=False):
-            await self._service.apply_points(channel, answer)
+            await self._service.apply_points(channel, answer, bets)
+        return {channel.id for channel, _answer in zip(channels, answers, strict=False)}
+
+    async def read_due(self, live: list[Channel], now: float) -> None:
+        if not self._service.active or self._service.points_paused:
+            return
+        # no read on a channel drops can use. The watched channel goes last when nothing read it since the last
+        # batch (a new pick has its own read): its claim-available arrives once and Twitch opens no new bonus
+        # while one is open, so a message lost while the loop paused across a reload (the quiet re-track reads
+        # nothing) or while claim() refused it would otherwise stop its bonuses until the next switch
+        watched = self._service.watched
+        channels = [c for c in live if c is not watched and not self._twitch.can_watch(c)]
+        usable = watched if watched is not None and watched in live and not self._twitch.can_watch(watched) else None
+        if usable is not None and usable.id not in self._fresh_ids:
+            channels.append(usable)
+        if self._read_at is not None and now - self._read_at < POINTS_READ_SECONDS:
+            return
+        if not channels:
+            # a freshly read lone watched channel: the period still ends, so the next one reads it
+            if usable is not None:
+                self._read_at = now
+                self._fresh_ids.clear()
+            return
+        self._read_at = now
+        await self._read(channels)
+        self._fresh_ids.clear()
+
+    async def read_new(self, channels: list[Channel], now: float) -> bool:
+        """Read the channels (tracked listed, offline too) without a read yet; True when a batch was sent.
+
+        Unlike read_due, this reads channels drops can use too: the owner wants every listed balance, and it
+        is a read only (claim() still refuses their bonus). After a read that left a channel unanswered,
+        the rest waits POINTS_READ_SECONDS.
+        """
+        if not self._service.active or self._service.points_paused:
+            return False
+        channels = [c for c in channels if c.id not in self._read_ids]
+        if not channels or (self._new_tried_at is not None and now - self._new_tried_at < POINTS_READ_SECONDS):
+            return False
+        if self._read_at is None:
+            # the first read after a start holds every channel read_due would read: it counts as that read,
+            # so a failure is not followed by a read_due batch; later reads leave the periodic clock alone
+            self._read_at = now
+        answered = await self._read(channels)
+        self._read_ids |= answered
+        if any(c.id not in answered for c in channels):
+            self._new_tried_at = now
+        return True

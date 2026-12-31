@@ -20,14 +20,14 @@ from src.config import GQL_OPERATIONS, MAX_INT, GQLRawQuery
 from src.config.operations import FOLLOWED_LIVE_QUERY
 from src.config.reward_priority import RewardPriority
 from src.exceptions import ExitRequest, GQLException, MinerException
-from src.models.channel import Channel
+from src.models.channel import READ_ERRORS, Channel
 from src.models.reward_campaign import RewardCampaign
 from src.services.game_order import TemporaryGameOrder
 from src.utils import chunk
 
 
 if TYPE_CHECKING:
-    from src.config import GQLRequest, JsonType
+    from src.config import GQLOperation, GQLRequest, JsonType
     from src.core.client import Twitch
     from src.models.game import Game
     from src.services.game_order import TemporaryGameOrder
@@ -134,9 +134,10 @@ class ChannelService:
         In a game with a reward and a regular campaign, a channel without the drops flag
         progresses only the reward campaign, so a drops-enabled channel goes first.
         """
+        wanted = set(self._twitch.wanted_games)
         earnable = [
             campaign for campaign in self._twitch.inventory
-            if campaign.game in self._twitch.wanted_games and campaign.can_earn(channel)
+            if campaign.game in wanted and campaign.can_earn(channel)
         ]
         # Only a reward campaign makes flagless channels watchable, so other games keep
         # their viewer order.
@@ -145,7 +146,15 @@ class ChannelService:
             if any(isinstance(campaign, RewardCampaign) for campaign in earnable)
             else 0
         )
-        return (self.get_mining_priority(channel), not channel.acl_based, -progressable)
+        return (self.get_mining_priority(channel), not self._ranks_as_acl(channel), -progressable)
+
+    def _ranks_as_acl(self, channel: Channel) -> bool:
+        """A live channel that only a reward names goes first only while it can earn that reward."""
+        return channel.acl_based and (not channel._verify_drops or not channel.online or any(
+            isinstance(campaign, RewardCampaign) and bool(campaign.allowed_channels)
+            and campaign.game in self._twitch.wanted_games and campaign.can_earn(channel)
+            for campaign in self._twitch.inventory
+        ))
 
     def prioritize_followed(self, channels: list[Channel]) -> None:
         """Promote follows within matching priority, ACL and eligible-drop groups."""
@@ -154,13 +163,13 @@ class ChannelService:
         by_priority: dict[tuple[tuple[float, ...], bool], list[int]] = defaultdict(list)
         for index, channel in enumerate(channels):
             if channel.online and not channel.banned:
-                by_priority[(self.get_mining_priority(channel), channel.acl_based)].append(index)
+                by_priority[(self.get_mining_priority(channel), self._ranks_as_acl(channel))].append(index)
         for indices in by_priority.values():
             if len({channels[index].id in self._followed_ids for index in indices}) < 2:
                 continue
             by_drops: dict[frozenset[tuple[str, str]], list[int]] = defaultdict(list)
             for index in indices:
-                if drops := self._mineable_drops(channels[index]):
+                if drops := self.mineable_drops(channels[index]):
                     by_drops[drops].append(index)
             for matching in by_drops.values():
                 ranked = sorted(
@@ -175,14 +184,16 @@ class ChannelService:
         if (not self._follow_tie_break() or candidate.id not in self._followed_ids
                 or current.id in self._followed_ids):
             return False
-        drops = self._mineable_drops(candidate)
-        return bool(drops) and drops == self._mineable_drops(current)
+        drops = self.mineable_drops(candidate)
+        return bool(drops) and drops == self.mineable_drops(current)
 
-    def _mineable_drops(self, channel: Channel) -> frozenset[tuple[str, str]]:
+    def mineable_drops(self, channel: Channel) -> frozenset[tuple[str, str]]:
+        """Identify the exact drops a channel offers for ranking and stall recovery."""
+        wanted = set(self._twitch.wanted_games)
         return frozenset(
             (campaign.id, drop.id)
             for campaign in self._twitch.inventory
-            if campaign.game in self._twitch.wanted_games
+            if campaign.game in wanted
             and campaign.can_progress_on(channel)
             for drop in campaign.mineable_watch_drops
             if drop.can_earn(channel)
@@ -196,17 +207,16 @@ class ChannelService:
             self.picked_channel_id = None
 
     def _prefer_followed(self) -> bool:
-        return getattr(getattr(self._twitch, "settings", None), "prefer_followed_channels", False) is True
+        return getattr(self._twitch.settings, "prefer_followed_channels", False) is True
 
     def _follow_tie_break(self) -> bool:
         """Off while a hand-picked channel (manual mode or a same-game click) is watched."""
         if (
             not self._prefer_followed() or not self._followed_ids
-            or getattr(self._twitch, "_manual_target_channel", None) is not None
+            or self._twitch._manual_target_channel is not None
         ):
             return False
-        watching = getattr(self._twitch, "watching_channel", None)
-        watched = watching.get_with_default(None) if watching is not None else None
+        watched = self._twitch.watching_channel.get_with_default(None)
         return watched is None or watched.id != self.picked_channel_id
 
     async def get_followed_live_channels(self, known_ids: abc.Set[int] = frozenset()) -> set[Channel]:
@@ -261,20 +271,39 @@ class ChannelService:
         await self.bulk_check_online(candidates, reject_partial=True)
         wanted = [channel for channel in candidates
                   if channel.online and channel.game in self._twitch.wanted_games]
-        # GetStreamInfo cannot tell whether drops are enabled; ask Twitch per channel.
+        await self._confirm_drops(wanted)
+        return followed, {channel for channel in wanted if channel.drops_enabled}
+
+    async def verify_reward_channels(self, channels: abc.Iterable[Channel]) -> None:
+        """Set the drops flag of live channels that only a reward names, for other campaigns."""
+        wanted = [channel for channel in channels
+                  if channel._verify_drops and channel.online and channel.game in self._twitch.wanted_games]
+        if wanted:
+            with private_gql_discovery():
+                await asyncio.wait_for(self._confirm_drops(wanted), timeout=self.FOLLOW_LOOKUP_TIMEOUT)
+
+    @staticmethod
+    async def _confirm_drops(channels: list[Channel]) -> None:
+        """GetStreamInfo cannot tell whether drops are enabled; ask Twitch per live channel."""
+        streams = [channel._stream for channel in channels]
+        for channel in channels:
+            channel.drops_unverified = True  # also when a timeout cancels the reads: viewcount events retry
         results = await asyncio.gather(
-            *(channel.fetch_drops_enabled(channel.game) for channel in wanted),
+            *(channel.fetch_drops_enabled(channel.game) for channel in channels),
             return_exceptions=True,
         )
         if any(isinstance(result, ExitRequest) for result in results):
             raise ExitRequest()
-        return followed, {channel for channel, ok in zip(wanted, results, strict=True) if ok is True}
+        for channel, stream, ok in zip(channels, streams, results, strict=True):
+            channel.drops_unverified = isinstance(ok, BaseException)
+            if stream is not None:
+                stream.drops_enabled = ok is True
 
     def _manual_rank(self, channel: Channel, order: TemporaryGameOrder) -> int:
         """Rank only wanted campaigns this channel can currently progress."""
         if not channel.online or channel.banned:
             return order.rank(None)
-        wanted = self._twitch.wanted_games
+        wanted = set(self._twitch.wanted_games)
         return min(
             (order.rank(campaign.game.name) for campaign in self._twitch.inventory
              if campaign.game in wanted and campaign.can_earn(channel)
@@ -285,15 +314,16 @@ class ChannelService:
     def _default_mining_priority(self, channel: Channel) -> tuple[int, int] | tuple[int, int, float, int]:
         """Selected games first; optional reward type/deadline before game order."""
         priority = self.get_priority(channel)
-        settings = getattr(self._twitch, "settings", None)
+        settings = self._twitch.settings
         policy = RewardPriority(settings)
-        fallback = settings is not None and getattr(settings, "priority_list_only", True) is False
+        fallback = getattr(settings, "priority_list_only", True) is False
         if not fallback and not policy.enabled:
             return (0, priority)
-        selected_names = {name.lower() for name in getattr(settings, "games_to_watch", [])}
+        selected_names = {name.lower() for name in settings.games_to_watch}
+        wanted = set(self._twitch.wanted_games)
         candidates = [campaign for campaign in self._twitch.inventory
             if channel.online and not channel.banned
-            and campaign.game in self._twitch.wanted_games
+            and campaign.game in wanted
             and campaign.can_earn(channel)
             and campaign.can_progress_on(channel)]
         selected = [campaign for campaign in candidates if campaign.game.name.lower() in selected_names]
@@ -303,6 +333,27 @@ class ChannelService:
         rank, deadline = min((policy.campaign_key(campaign) for campaign in (selected or candidates)),
                              default=(len(policy.TYPES), float("inf")))
         return (tier, rank, deadline, priority)
+
+    def sort_by_viewers(self, channels: abc.Iterable[Channel]) -> list[Channel]:
+        """Order channels by viewers: most first, or fewest first with prefer_small_streamers.
+
+        Offline channels (no viewer count) stay last either way.
+        """
+        if getattr(self._twitch.settings, "prefer_small_streamers", False) is not True:
+            return sorted(channels, key=self.get_viewers_key, reverse=True)
+        return sorted(channels, key=self._fewest_viewers_key)
+
+    def order_for_selection(self, channels: abc.Iterable[Channel]) -> list[Channel]:
+        """Rank discovered or tracked channels without replacing a watchable pick."""
+        ordered = self.sort_by_viewers(channels)
+        ordered.sort(key=self.get_selection_priority)
+        self.prioritize_followed(ordered)
+        return ordered
+
+    @classmethod
+    def _fewest_viewers_key(cls, channel: Channel) -> tuple[bool, int]:
+        viewers = cls.get_viewers_key(channel)
+        return (viewers < 0, viewers)
 
     @staticmethod
     def get_viewers_key(channel: Channel) -> int:
@@ -336,26 +387,37 @@ class ChannelService:
         Raises:
             MinerException: If the GQL request fails
         """
-        filters: list[str] = []
-        if drops_enabled:
-            filters.append("DROPS_ENABLED")
-
         try:
-            response = await self._twitch.gql_request(
-                GQL_OPERATIONS["GameDirectory"].with_variables(
-                    {
-                        "limit": limit,
-                        "slug": game.slug,
-                        "options": {
-                            "includeRestricted": ["SUB_ONLY_LIVE"],
-                            "systemFilters": filters,
-                        },
-                    }
-                )
-            )
+            response = await self._twitch.gql_request(self._directory_gql(game, limit, drops_enabled))
         except GQLException as exc:
             raise MinerException(f"Game: {game.slug}") from exc
+        return self._directory_channels(response, drops_enabled)
 
+    async def get_drops_streams(self, games: list[Game]) -> list[list[Channel] | Exception]:
+        """The live drops-enabled channels of up to 20 games in one request, or why a game's answer is unusable."""
+        def read(response: JsonType) -> list[Channel] | Exception:
+            try:
+                return self._directory_channels(response, True)
+            except (*READ_ERRORS, AttributeError) as exc:
+                return exc
+
+        responses = await self._twitch.gql_request([self._directory_gql(game, 20, True) for game in games])
+        return [read(response) for _game, response in zip(games, responses, strict=True)]
+
+    @staticmethod
+    def _directory_gql(game: Game, limit: int, drops_enabled: bool) -> GQLOperation:
+        return GQL_OPERATIONS["GameDirectory"].with_variables(
+            {
+                "limit": limit,
+                "slug": game.slug,
+                "options": {
+                    "includeRestricted": ["SUB_ONLY_LIVE"],
+                    "systemFilters": ["DROPS_ENABLED"] if drops_enabled else [],
+                },
+            }
+        )
+
+    def _directory_channels(self, response: JsonType, drops_enabled: bool) -> list[Channel]:
         game_data = response["data"].get("game")
         if game_data is None:
             return []

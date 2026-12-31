@@ -43,6 +43,8 @@ def service(channels=None, idle=(), gql=None, visits_path=None):
         websocket=MagicMock(),
         _message_handler_service=handlers,
         _channel_service=SimpleNamespace(filter_banned_channels=AsyncMock(side_effect=list)),
+        _campaigns={},
+        wanted_games=[],
     )
     twitch._add_channel_topics = lambda channels: Twitch._add_channel_topics(twitch, channels)
     return IdleWatchService(twitch, visits_path), twitch
@@ -158,6 +160,22 @@ async def test_track_subscribes_stream_topics_and_respects_cap():
         WebsocketTopic.as_str("Channel", "StreamUpdate", 1),
     }
     twitch.gui.channels.display.assert_called_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("gave_up", "synced"), [(True, ["sync"]), (False, [])])
+async def test_track_makes_room_before_it_adds_the_stream_topics(gave_up, synced):
+    gql = AsyncMock(return_value=[user(1, "a", live=False), user(2, "b", live=False)])
+    svc, twitch = service(idle=["a", "b"], gql=gql)
+    order = MagicMock()
+    order.make_room.return_value = gave_up
+    svc.events.make_room, svc.events.sync = order.make_room, order.sync
+    twitch.websocket.add_topics = order.add_topics
+    await svc.track()
+    # topics given up come back at once, not after the tick's balance read; without that the tick syncs,
+    # because the watched channel (raids) is not picked yet
+    assert [c[0] for c in order.mock_calls] == ["make_room", "add_topics", *synced]
+    order.make_room.assert_called_once_with(4)
 
 
 def test_live_channels_follow_list_order_and_skip_banned_offline():
@@ -312,11 +330,11 @@ def test_nothing_to_mine_entries_allow_idle_watch():
     src = inspect.getsource(Twitch._run)
     calls = re.findall(r"self\.change_state\(State\.IDLE(?:, idle_watch=True)?\)", src)
     flagged = [c for c in calls if "idle_watch" in c]
-    assert len(flagged) == 2
-    # no-games cleanup branch and the no-channel switch branch carry the flag
+    assert len(flagged) == 3
+    # no-games cleanup, the no-channel switch and a failed reload that interrupted main mode carry the flag
     assert re.search(r'collapse_key="status.no_campaign",\s+\)\s+self\.change_state\(State\.IDLE, idle_watch=True\)', src)
     assert re.search(r'_t\["status"\]\["no_channel"\]\)\s+self\.change_state\(State\.IDLE, idle_watch=True\)', src.replace("_.t", "_t"))
-    assert len(calls) == 3  # the mining-hours close stays unflagged; the schedule loop is another method
+    assert len(calls) == 4  # the mining-hours close stays unflagged; the schedule loop is another method
     assert "self._state = State.IDLE" in inspect.getsource(Twitch)
 
 
@@ -395,7 +413,10 @@ def handler_twitch(*, active, can_watch=True, should_switch=True, watching=None)
     tw.idle_watch.active = active
     tw.watching_channel.get_with_default.return_value = watching
     tw.can_watch.return_value = can_watch
+    tw.can_keep_watching.return_value = can_watch
+    tw.is_manual_mode.return_value = False
     tw.should_switch.return_value = should_switch
+    tw.should_switch_on_channel_update.return_value = should_switch
     return tw, MessageHandlerService(tw)
 
 
@@ -435,11 +456,41 @@ def test_idle_watched_channel_offline_or_update_pokes_instead_of_switch(after):
     tw.change_state.assert_called_once_with(State.CHANNEL_SWITCH)
 
 
+def test_idle_watched_channel_restart_keeps_manual_mode_while_idle():
+    # Manual Mode stays set while idling when its game has a campaign within the hour but no wanted drops
+    idle = SimpleNamespace(login="c1", name="C1", display=MagicMock())
+    tw, handler = handler_twitch(active=True, can_watch=False, watching=idle)
+    tw.is_manual_mode.return_value = True
+    handler.on_channel_update(idle, None, stream())
+    tw.change_state.assert_not_called()
+    tw.idle_watch.poke.assert_called_once()
+    tw, handler = handler_twitch(active=False, can_watch=False, watching=idle)
+    tw.is_manual_mode.return_value = True
+    handler.on_channel_update(idle, None, stream())
+    tw.change_state.assert_called_once_with(State.CHANNEL_SWITCH)
+
+
 def test_idle_watched_channel_becoming_mineable_pokes_the_loop():
     idle = SimpleNamespace(login="c1", name="C1", display=MagicMock())
     tw, handler = handler_twitch(active=True, can_watch=True, watching=idle)
     handler.on_channel_update(idle, stream(), stream())
     tw.idle_watch.poke.assert_called_once()
+    tw.watch.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("visited", [False, True])
+async def test_loop_hands_over_when_a_listed_channel_that_is_not_the_pick_is_mineable(visited, monkeypatch):
+    # tracking adds channels without a channel event, so only the loop can notice
+    monkeypatch.setattr(idle_mod, "IDLE_TICK_SECONDS", 0.01)
+    a, drop = fake(1, 10, login="c1"), fake(2, 20, login="c2")
+    svc, tw = loop_service([a, drop], idle=("c1", "c2"))
+    if visited:
+        svc.visited = {10: 1, 20: 2}
+    tw.can_watch.side_effect = lambda c: c is drop
+    svc.enter()
+    await asyncio.wait_for(svc._task, 1)
+    tw.change_state.assert_called_once_with(State.CHANNEL_SWITCH)
     tw.watch.assert_not_called()
 
 
@@ -506,14 +557,15 @@ async def test_unexpected_tick_error_is_logged_and_the_loop_continues(monkeypatc
     svc.track = AsyncMock(side_effect=[KeyError("k"), RuntimeError("r")] + [[a]] * 50)
     with caplog.at_level(logging.INFO, logger="TwitchDrops"):
         svc.enter()
-        await asyncio.sleep(0.1)
+        async with asyncio.timeout(5):  # two failed ticks and a good one, however busy the machine is
+            while not tw.watch.called:
+                await asyncio.sleep(0.01)
         assert svc.active
         task = svc._task
         svc.stop()
         await asyncio.gather(task, return_exceptions=True)
     assert task.cancelled()
     assert svc.track.await_count >= 3
-    tw.watch.assert_called()
     assert len([r for r in caplog.records if r.levelno == logging.ERROR]) == 2
 
 
@@ -665,13 +717,19 @@ def run_service(channels=None, idle=(), gql=None, visits_path=None):
 
 
 async def idle_entry(svc, ticks=1):
+    # 20 ms was too short for one tick on a busy machine
     svc.enter()
-    await asyncio.sleep(0.02)
+    await asyncio.sleep(0.1)
     for _ in range(ticks - 1):
         svc.poke()
-        await asyncio.sleep(0.02)
+        await asyncio.sleep(0.1)
     task = svc.stop()
     await asyncio.gather(task, return_exceptions=True)
+
+
+def lookups(gql):
+    """The login lookups (GetStreamInfo) sent; the startup points read of a tracked channel uses the same mock."""
+    return sum(c.args[0][0]["operationName"] == "VideoPlayerStreamInfoOverlayChannel" for c in gql.await_args_list)
 
 
 @pytest.mark.asyncio
@@ -682,13 +740,13 @@ async def test_over_cap_login_warns_once_by_count_and_is_retried_on_the_next_idl
     svc, tw = run_service(filler, idle=["secretlogin"], gql=gql)
     with caplog.at_level(logging.WARNING, logger="TwitchDrops"):
         await idle_entry(svc, ticks=2)
-    assert gql.await_count == 1  # not re-requested on every tick of the run
+    assert lookups(gql) == 1  # not re-requested on every tick of the run
     assert 1 not in tw.channels
     warnings = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
     assert warnings == ["1 idle channels skipped: tracked channel limit reached"]
     tw.channels.pop(1000)
     await idle_entry(svc)
-    assert gql.await_count == 2
+    assert lookups(gql) == 2
     assert 1 in tw.channels
 
 
@@ -702,10 +760,10 @@ async def test_lifted_ban_is_retried_on_the_next_idle_entry():
 
     tw._channel_service.filter_banned_channels = AsyncMock(side_effect=ban_then_lift)
     await idle_entry(svc, ticks=2)
-    assert gql.await_count == 1
+    assert lookups(gql) == 1
     assert 2 not in tw.channels
     await idle_entry(svc)
-    assert gql.await_count == 2
+    assert lookups(gql) == 2
     assert 2 in tw.channels
 
 

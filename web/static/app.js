@@ -59,7 +59,7 @@ function reportSettingsError(element, message) {
     }
 }
 
-function showConfirmModal(message, onConfirm) {
+function showConfirmModal(message, onConfirm, choice = null) {
     if (document.querySelector('.modal-overlay')) return;
     const previousFocus = document.activeElement;
     const overlay = document.createElement('div');
@@ -81,9 +81,17 @@ function showConfirmModal(message, onConfirm) {
     cancelBtn.textContent = t.gui?.settings?.cancel_btn || 'Cancel';
     const confirmBtn = document.createElement('button');
     confirmBtn.className = 'primary-btn';
-    confirmBtn.textContent = t.gui?.settings?.confirm_btn || 'Confirm';
-    btnContainer.appendChild(cancelBtn);
-    btnContainer.appendChild(confirmBtn);
+    confirmBtn.textContent = choice?.typed || t.gui?.settings?.confirm_btn || 'Confirm';
+    const buttons = [cancelBtn, confirmBtn];
+    if (choice) {
+        modal.className += ' game-choice';
+        const matchBtn = document.createElement('button');
+        matchBtn.className = confirmBtn.className = 'small-btn';
+        matchBtn.textContent = choice.match;
+        matchBtn.onclick = () => close(choice.onMatch);
+        buttons.push(matchBtn);
+    }
+    buttons.forEach(button => btnContainer.appendChild(button));
     modal.appendChild(text);
     modal.appendChild(btnContainer);
     overlay.appendChild(modal);
@@ -94,22 +102,24 @@ function showConfirmModal(message, onConfirm) {
         modal.style.transform = 'scale(1)';
     });
     let closed = false;
-    const close = (confirmed = false) => {
+    const close = (action = null) => {
         if (closed) return;
         closed = true;
         overlay.remove();
         if (previousFocus?.isConnected) previousFocus.focus();
-        if (confirmed) onConfirm();
+        if (action) action();
     };
     cancelBtn.onclick = () => close();
-    confirmBtn.onclick = () => close(true);
+    confirmBtn.onclick = () => close(onConfirm);
     overlay.addEventListener('keydown', event => {
         if (event.key === 'Escape') {
             event.preventDefault();
             close();
         } else if (event.key === 'Tab') {
             event.preventDefault();
-            (document.activeElement === cancelBtn ? confirmBtn : cancelBtn).focus();
+            const current = buttons.indexOf(document.activeElement);
+            const step = event.shiftKey ? -1 : 1;
+            buttons[(current + step + buttons.length) % buttons.length].focus();
         }
     });
 }
@@ -231,6 +241,8 @@ socket.on('initial_state', (data) => {
         data.console.forEach(line => {
             const div = document.createElement('div');
             div.textContent = line;
+            // shortcut: initial lines are aged from page load, so in a tab open for over a day they can stay up to 48 h; send epoch times with the history if that matters
+            div.dataset.at = Date.now();
             fragment.appendChild(div);
         });
         consoleEl.appendChild(fragment);
@@ -274,6 +286,17 @@ socket.on('points_update', (data) => {
 
 socket.on('points_history', (data) => {
     updatePointsHistory(data);
+});
+
+// before points_bets: a test finds each handler by its prefix
+socket.on('points_bet', (data) => {
+    updatePointsBet(data?.bet);
+});
+
+socket.on('points_bets', (data) => {
+    if (!Array.isArray(data?.bets)) return;
+    pointsBets = data.bets;
+    renderPointsHistory();
 });
 
 socket.on('points_paused_update', (data) => {
@@ -426,11 +449,23 @@ function addConsoleLineRaw(line) {
     appendLogLine('console-output', line);
 }
 
+const LOG_MAX_AGE_MS = 86400000;
+
+// Lines are ordered by time, so only leading ones can be too old
+function pruneLogLines(id, now) {
+    const console = document.getElementById(id);
+    while (console.firstChild && now - Number(console.firstChild.dataset.at) > LOG_MAX_AGE_MS) {
+        console.removeChild(console.firstChild);
+    }
+}
+
 function appendLogLine(id, line) {
     const console = document.getElementById(id);
     const div = document.createElement('div');
     div.textContent = line;
+    div.dataset.at = Date.now();
     console.appendChild(div);
+    pruneLogLines(id, Date.now());
     // Auto-scroll to bottom
     console.scrollTop = console.scrollHeight;
     // Limit lines
@@ -438,6 +473,10 @@ function appendLogLine(id, line) {
         console.removeChild(console.firstChild);
     }
 }
+
+setInterval(() => {
+    ['console-output', 'points-log'].forEach(id => pruneLogLines(id, Date.now()));
+}, 600000);
 
 function updateChannel(channelData) {
     state.channels[channelData.id] = channelData;
@@ -1111,10 +1150,8 @@ function reconcileGameWatchSettings(settings) {
 }
 
 function queueSettingsWrite(settings, appendGame = null) {
-    if (gameWatchWrites.confirmed === null) {
-        gameWatchWrites.confirmed = [...(state.settings.games_to_watch || [])];
-        gameWatchWrites.draft = [...gameWatchWrites.confirmed];
-    }
+    // Before the first settings load the controls hold defaults. Saving them would clear the Mining list.
+    if (gameWatchWrites.confirmed === null) throw new Error('settings_not_loaded');
     const edit = { before: [...gameWatchWrites.draft],
         after: [...(settings.games_to_watch || gameWatchWrites.draft)], append: appendGame };
     gameWatchWrites.pending.push(edit);
@@ -1256,7 +1293,8 @@ function makeClaimModeSelect(campaign, scope, policy) {
 }
 
 function canAddInventoryGame(campaign) {
-    return campaign?.linked === true && typeof campaign.game_name === 'string'
+    const linkAllowsMining = campaign?.linked === true || state.settings.allow_unlinked_campaigns === true;
+    return linkAllowsMining && typeof campaign?.game_name === 'string'
         && campaign.game_name.trim().length > 0
         && Array.isArray(state.settings.games_to_watch)
         && !state.settings.games_to_watch.some(
@@ -1311,7 +1349,8 @@ function renderInventory() {
     }
 
     if (campaigns.length === 0) {
-        container.replaceChildren(makeElement('p', { class: 'empty-message' }, 'No campaigns match the current filters.'));
+        container.replaceChildren(makeElement('p', { class: 'empty-message' },
+            t.gui?.inventory?.no_matching_campaigns || 'No campaigns match the current filters.'));
         return;
     }
 
@@ -1459,11 +1498,18 @@ function renderInventory() {
         controls.appendChild(linkStatusBadge);
         controls.appendChild(toggle);
         overview.appendChild(controls);
-        const actions = makeElement('div', { class: 'campaign-actions' });
-        if (canAddInventoryGame(campaign) || (campaign.linked === true && campaign.game_name === inventoryWatchPendingGame)) {
+        const addLabel = t.gui?.inventory?.add_game || 'Add to mining list';
+        const linkLabel = t.gui?.inventory?.link_account || 'Link account';
+        const actions = makeElement('div', {
+            class: 'campaign-actions', 'data-add-label': addLabel, 'data-link-label': linkLabel,
+        });
+        const pendingAddition = inventoryWatchPendingGame !== null
+            && (campaign.linked === true || state.settings.allow_unlinked_campaigns === true)
+            && campaign.game_name === inventoryWatchPendingGame;
+        if (canAddInventoryGame(campaign) || pendingAddition) {
             const add = makeElement('button', { type: 'button', class: 'inventory-add-game' },
-                campaign.game_name === inventoryWatchPendingGame ? (t.gui?.inventory?.adding_game || 'Adding…')
-                    : (t.gui?.inventory?.add_game || 'Add to mining list'));
+                pendingAddition ? (t.gui?.inventory?.adding_game || 'Adding…')
+                    : addLabel);
             add.disabled = inventoryWatchSavePending;
             add.id = `inventory-add-${encodeURIComponent(campaign.id)}`;
             add.addEventListener('click', () => addInventoryGame(campaign.id, add));
@@ -1471,7 +1517,7 @@ function renderInventory() {
         }
         if (!campaign.linked && campaign.link_url) {
             const link = makeElement('a', { id: `inventory-link-${encodeURIComponent(campaign.id)}`, href: campaign.link_url, target: '_blank', rel: 'noopener noreferrer', class: 'link-account-btn' },
-                t.gui?.inventory?.link_account || 'Link account');
+                linkLabel);
             actions.appendChild(link);
         }
         overview.appendChild(actions);
@@ -1578,12 +1624,16 @@ function renderNotificationEvents() {
     const release = document.getElementById('notify-new_release');
     if (drop && !drop.disabled) drop.checked = events?.drop_claimed !== false;
     if (release && !release.disabled) release.checked = events?.new_release === true;
+    const ending = document.getElementById('notify-campaign_ending');
+    if (ending && !ending.disabled) ending.checked = events?.campaign_ending === true;
+    const problems = document.getElementById('notify-mining_problems');
+    if (problems && !problems.disabled) problems.checked = events?.mining_problems === true;
 }
 
 function reconcileMiningOptIns(settings, authoritative, changedFields) {
     const revision = state.settings.mining_opt_ins_revision ?? -1;
     const incoming = settings.mining_opt_ins_revision;
-    const keys = ['allow_unlinked_campaigns', 'prefer_followed_channels'];
+    const keys = ['allow_unlinked_campaigns', 'prefer_followed_channels', 'prefer_small_streamers'];
     if (Number.isSafeInteger(incoming) && incoming >= 0 && incoming >= revision
         && keys.every(key => typeof settings[key] === 'boolean')) {
         return settings;
@@ -1637,6 +1687,8 @@ function updateSettingsUI(settings, authoritative = false, changedFields = []) {
     if (shareStreaks && !shareStreaks.disabled) shareStreaks.checked = settings.share_watch_streaks === true;
     if (typeof renderIdleChannels === 'function') renderIdleChannels(settings.idle_channels || []);
     if (typeof renderPointsSettings === 'function') renderPointsSettings(settings);
+    const preferSmall = document.getElementById('prefer-small-streamers');
+    if (preferSmall && !preferSmall.disabled) preferSmall.checked = settings.prefer_small_streamers === true;
     renderNotificationEvents();
     document.getElementById('dark-mode').checked = settings.dark_mode || false;
     document.getElementById('priority-list-only').checked = settings.priority_list_only !== false;
@@ -1657,6 +1709,13 @@ function updateSettingsUI(settings, authoritative = false, changedFields = []) {
         dropBlacklist.value = Array.isArray(settings.drop_name_blacklist)
             ? settings.drop_name_blacklist.join('\n')
             : '';
+    }
+    const excludedGames = document.getElementById('excluded-games');
+    // A late reply to another save may carry an older list.
+    if (excludedGames && authoritative && document.activeElement !== excludedGames
+        && Array.isArray(settings.excluded_games)) {
+        excludedGames.value = settings.excluded_games.join('\n');
+        excludedGames.disabled = false; // editable only once the saved list is shown
     }
 
     // Update proxy settings and indicator
@@ -2152,20 +2211,23 @@ function addGameFromSearch() {
 
     let gameToAdd = searchInput.value.trim();
     let isManualAdd = true;
-    
-    // Find matching games from availableGames
+    let longerTitle = null;
     const matches = Array.from(availableGames).filter(g => g.toLowerCase().includes(searchLower));
-    
-    // 1. Check for exact case-insensitive match
     const exactMatch = matches.find(g => g.toLowerCase() === searchLower);
-    
+
     if (exactMatch) {
         gameToAdd = exactMatch;
         isManualAdd = false;
     } else if (matches.length === 1) {
-        // 2. Check for a single partial match
-        gameToAdd = matches[0];
-        isManualAdd = false;
+        // A whole title may also start a sequel or edition name. Never silently
+        // substitute that longer title; ordinary fragments still resolve directly.
+        const name = matches[0].toLowerCase();
+        if (name.startsWith(searchLower) && /^[\s:–—-]/u.test(name.slice(searchLower.length))) {
+            longerTitle = matches[0];
+        } else {
+            gameToAdd = matches[0];
+            isManualAdd = false;
+        }
     } else if (matches.length > 1) {
         // Multiple matches found and no exact match. Don't add to avoid ambiguity.
         const t = state.translations;
@@ -2203,8 +2265,13 @@ function addGameFromSearch() {
     if (isManualAdd) {
         const t = state.translations;
         let msg = t.gui?.settings?.manual_game_warning || '\"{game}\" is not in the available campaign list. Add it to mining list anyway?';
-        msg = msg.replace('{game}', gameToAdd);
-        showConfirmModal(msg, () => finishAdding(gameToAdd));
+        msg = msg.replace('{game}', () => gameToAdd);
+        const offerMatch = longerTitle && !games.some(game => game.toLowerCase() === longerTitle.toLowerCase());
+        showConfirmModal(msg, () => finishAdding(gameToAdd), offerMatch ? {
+            typed: gameToAdd,
+            match: longerTitle,
+            onMatch: () => finishAdding(longerTitle),
+        } : null);
     } else {
         finishAdding(gameToAdd);
     }
@@ -2711,6 +2778,7 @@ async function saveRewardPriority(order) {
         for (const type of focusEvents) document.addEventListener(type, onFocusMove, true);
     }
     try {
+        if (!state.settings.reward_priority) throw new Error('settings_not_loaded'); // the controls still hold page defaults
         const response = await fetch('/api/settings', {method:'POST', headers:{'Content-Type':'application/json'},
             body:JSON.stringify({reward_priority:order})});
         if (!response.ok) throw new Error();
@@ -2757,6 +2825,7 @@ async function onMiningHoursChange() {
         'Could not save mining hours. Please try again.';
     controls.forEach(control => { control.disabled = true; });
     try {
+        if (!state.settings.mining_hours) throw new Error('settings_not_loaded'); // the controls still hold page defaults
         const response = await fetch('/api/settings', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -2813,6 +2882,17 @@ async function saveSettings() {
         console.log('Settings saved automatically');
     } catch (error) {
         console.error('Failed to save settings:', error);
+        reportSettingsError(null, state.translations?.gui?.auth?.request_failed || 'Request failed. Try again.');
+    }
+}
+
+// Saves alone, so an autosave before settings load cannot clear the list.
+async function saveExcludedGames() {
+    try {
+        if (!Array.isArray(state.settings.games_to_watch)) throw new Error('settings_not_loaded');
+        await queueSettingsWrite({ excluded_games: parseDropNameBlacklist(document.getElementById('excluded-games').value) });
+    } catch (error) {
+        console.error('Failed to save excluded games:', error);
         reportSettingsError(null, state.translations?.gui?.auth?.request_failed || 'Request failed. Try again.');
     }
 }
@@ -2896,6 +2976,7 @@ async function saveBooleanSetting(key, inputId, errorId, message) {
             allow_unlinked_campaigns: data.settings.allow_unlinked_campaigns,
             prefer_followed_channels: data.settings.prefer_followed_channels,
             [key]: data.settings[key],
+            prefer_small_streamers: data.settings.prefer_small_streamers,
             mining_opt_ins_revision: data.settings.mining_opt_ins_revision,
         }, false, [key]);
     } catch (failure) {
@@ -2961,14 +3042,18 @@ let pointsPauseBusy = false;
 
 function updatePointsState(data, withLog = false) {
     if (!data || typeof data !== 'object' || !Array.isArray(data.channels)) return;
-    state.points = {paused: data.paused === true, active: data.active === true, channels: data.channels};
+    state.points = {paused: data.paused === true, active: data.active === true, channels: data.channels,
+        side_idle: data.side_idle && typeof data.side_idle === 'object' ? data.side_idle : null};
     if (withLog && Array.isArray(data.log)) {
         const log = document.getElementById('points-log');
         // initial_state is a full snapshot: replace the lines instead of appending to old ones
         if (log) log.replaceChildren();
         data.log.forEach(line => appendLogLine('points-log', line));
     }
+    if (Array.isArray(data.bets)) pointsBets = data.bets;
     if (data.history) updatePointsHistory(data.history);
+    // the bet list and the channel select follow the listed channels
+    else if (typeof renderPointsHistory === 'function') renderPointsHistory();
     renderPoints();
 }
 
@@ -2987,11 +3072,23 @@ function renderPoints() {
     const tbody = document.getElementById('points-tbody');
     if (!tbody) return;
     const t = state.translations.gui?.points || {};
-    const {paused, active, channels} = state.points;
+    const {paused, active, channels, side_idle: sideIdle} = state.points;
+    let activeText = t.status_active || 'Active: watching your listed channels';
+    if (sideIdle) {
+        // the second slot watches nothing: listed channels per reason, or one text when none is live
+        const keys = Object.keys(sideIdle);
+        const reasons = keys.every(key => key === 'offline' || key === 'banned')
+            ? (t.side_reason_none_live || 'no listed channel is live')
+            : keys.map(key => (t.side_reason_count || '{count} {reason}')
+                .replace('{count}', () => Number(sideIdle[key]).toLocaleString())
+                .replace('{reason}', () => t['side_reason_' + key] || key)).join(', ');
+        activeText = (t.side_idle_status || 'Active, but the second slot watches nothing: {reasons}')
+            .replace('{reasons}', () => reasons);
+    }
     const status = document.getElementById('points-status');
     status.textContent = paused
         ? (t.status_paused || 'Paused: no channel points actions until resumed')
-        : active ? (t.status_active || 'Active: watching your listed channels')
+        : active ? activeText
         : (t.status_inactive || 'Inactive: idle watching is not running');
     status.dataset.state = paused ? 'paused' : active ? 'active' : 'inactive';
     const button = document.getElementById('points-pause-btn');
@@ -3028,20 +3125,33 @@ function renderPoints() {
             name,
             makeElement('td', {class: live ? 'points-live' : 'points-offline', role: 'cell'},
                 live ? (t.live || 'Live') : (t.offline || 'Offline')),
-            makeElement('td', {class: 'points-balance', role: 'cell'},
+            // a stored balance: the last one saved, shown until the channel is read again
+            makeElement('td', channel.stored === true
+                ? {class: 'points-balance points-balance-stored', role: 'cell', title: t.balance_stored || 'last known'}
+                : {class: 'points-balance', role: 'cell'},
                 Number.isInteger(channel.balance) ? channel.balance.toLocaleString() : '-'),
             gainCell);
         return row;
     }));
 }
 
-// Balance history of the listed channels: pointsHistory is {channel id: {login, samples, gains, bets}}.
+// Balance history of the listed channels: pointsHistory is {channel id: {login, since, samples, gains, bets}}.
 const HISTORY_CATEGORY_LABELS = {watch: 'watch', bonus: 'claim', raid: 'raid', streak: 'watch_streak', bet: 'prediction', other: 'other'};
-const HISTORY_BET_KEYS = ['won', 'lost', 'refunded', 'points_won'];
+const HISTORY_BET_KEYS = ['won', 'lost', 'refunded'];
+const HISTORY_ALL = 'all';
+// the bet log records of the logged-in account; open rows and the number of rows shown survive a redraw
+let pointsBets = [];
+const pointsBetsOpen = new Set();
+const HISTORY_BET_PAGE = 20;
+let pointsBetsShown = HISTORY_BET_PAGE;
+// BetLog PENDING_SECONDS: a bet without a result after this shows "No result"
+const BET_PENDING_SECONDS = 86400;
 // drawn at the element's own width (one SVG unit per CSS pixel), so the 12px axis text never scales
 const HISTORY_CHART = {width: 320, height: 200, left: 64, right: 12, top: 10, bottom: 28};
 let pointsHistoryWidth = 0;
 let pointsHistory = {};
+const HISTORY_RANGES = {day: 86400, week: 7 * 86400, month: 30 * 86400};
+let pointsHistoryRange = 'day';
 let pointsHistoryChannel = '';
 
 function updatePointsHistory(data) {
@@ -3053,6 +3163,17 @@ function updatePointsHistory(data) {
 function formatHistoryTime(seconds) {
     return new Date(seconds * 1000).toLocaleString(undefined,
         {month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit'});
+}
+
+// The samples inside the range, led by the last sample before it moved to its start and closed by the last
+// balance repeated at now, so a steady balance draws a line.
+function rangeSamples(samples, fromSeconds, nowSeconds) {
+    const inside = samples.filter(s => s[0] >= fromSeconds);
+    const before = samples.filter(s => s[0] < fromSeconds).at(-1);
+    if (before && (!inside.length || inside[0][0] > fromSeconds)) inside.unshift([fromSeconds, before[1]]);
+    const last = inside.at(-1);
+    if (last && last[0] < nowSeconds) inside.push([nowSeconds, last[1]]);
+    return inside;
 }
 
 function buildHistoryChart(samples, label, width = HISTORY_CHART.width) {
@@ -3090,39 +3211,131 @@ function buildHistoryChart(samples, label, width = HISTORY_CHART.width) {
 function renderPointsHistory() {
     const select = document.getElementById('points-history-channel');
     if (!select) return;
+    const rangeSelect = document.getElementById('points-history-range');
     const t = state.translations.gui?.points || {};
     const valid = s => Array.isArray(s) && Number.isFinite(s[0]) && Number.isFinite(s[1]);
-    const withData = Object.entries(pointsHistory).filter(([, entry]) => Array.isArray(entry?.samples) && entry.samples.some(valid));
-    if (!withData.some(([id]) => id === pointsHistoryChannel)) pointsHistoryChannel = withData[0]?.[0] ?? '';
-    select.replaceChildren(...withData.map(([id, entry]) => makeElement('option', {value: id}, entry.login)));
+    const listed = new Set((state.points?.channels || []).map(channel => channel.login));
+    const bets = pointsBets.filter(bet => typeof bet?.event_id === 'string' && Number.isFinite(bet.placed_at) && listed.has(bet.login))
+        .sort((a, b) => b.placed_at - a.placed_at);
+    const options = Object.entries(pointsHistory).filter(([, entry]) => Array.isArray(entry?.samples) && entry.samples.some(valid))
+        .map(([id, entry]) => [id, entry.login]);
+    // a listed channel with bets but no balance samples
+    bets.forEach(bet => {
+        if (!options.some(([id]) => id === String(bet.channel_id))) options.push([String(bet.channel_id), bet.login]);
+    });
+    if (options.length) options.push([HISTORY_ALL, t.history_all_channels || 'All channels']);
+    if (!options.some(([id]) => id === pointsHistoryChannel)) pointsHistoryChannel = options[0]?.[0] ?? '';
+    select.replaceChildren(...options.map(([id, label]) => makeElement('option', {value: id}, label)));
     select.value = pointsHistoryChannel;
-    const none = withData.length === 0;
+    rangeSelect.replaceChildren(...Object.keys(HISTORY_RANGES).map(key => makeElement('option', {value: key},
+        t[`history_range_${key}`] || {day: '24 h', week: '7 d', month: '30 d'}[key])));
+    rangeSelect.value = pointsHistoryRange;
+    const none = options.length === 0;
     document.getElementById('points-history-empty').hidden = !none;
     document.getElementById('points-history-body').hidden = none;
     document.getElementById('points-history-select').hidden = none;
+    document.getElementById('points-history-range-select').hidden = none;
     if (none) return;
-    const entry = pointsHistory[pointsHistoryChannel];
-    const samples = entry.samples.filter(valid);
-    const times = samples.map(s => s[0]);
-    const values = samples.map(s => s[1]);
-    const label = (t.history_chart || 'Balance of {channel} from {from} to {to}, between {min} and {max} points')
-        .replace('{channel}', entry.login)
-        .replace('{from}', formatHistoryTime(Math.min(...times)))
-        .replace('{to}', formatHistoryTime(Math.max(...times)))
-        .replace('{min}', Math.min(...values).toLocaleString())
-        .replace('{max}', Math.max(...values).toLocaleString());
+    const all = pointsHistoryChannel === HISTORY_ALL;
+    const entries = (all ? Object.values(pointsHistory) : [pointsHistory[pointsHistoryChannel]])
+        .filter(entry => entry && typeof entry === 'object');
+    const now = Math.floor(Date.now() / 1000);
     const chart = document.getElementById('points-history-chart');
-    pointsHistoryWidth = chart.clientWidth || 0;
-    chart.replaceChildren(buildHistoryChart(samples, label, pointsHistoryWidth || HISTORY_CHART.width));
+    // no chart for "All channels" or a channel with bets but no samples
+    const own = all ? [] : (entries[0]?.samples || []).filter(valid);
+    chart.hidden = own.length === 0;
+    document.getElementById('points-history-range-select').hidden = chart.hidden;
+    if (own.length) {
+        const samples = rangeSamples(own, now - HISTORY_RANGES[pointsHistoryRange], now);
+        const times = samples.map(s => s[0]);
+        const values = samples.map(s => s[1]);
+        const label = (t.history_chart || 'Balance of {channel} from {from} to {to}, between {min} and {max} points')
+            .replace('{channel}', entries[0].login)
+            .replace('{from}', formatHistoryTime(Math.min(...times)))
+            .replace('{to}', formatHistoryTime(Math.max(...times)))
+            .replace('{min}', Math.min(...values).toLocaleString())
+            .replace('{max}', Math.max(...values).toLocaleString());
+        pointsHistoryWidth = chart.clientWidth || 0;
+        chart.replaceChildren(buildHistoryChart(samples, label, pointsHistoryWidth || HISTORY_CHART.width));
+    }
+    // the counters run since each entry was created; an entry from before `since` existed has older counters
+    const since = entries.map(entry => entry.since);
+    document.getElementById('points-history-since').textContent = since.length && since.every(Number.isInteger)
+        ? (t.history_since || 'Since {date}').replace('{date}', formatHistoryTime(Math.min(...since)))
+        : (t.history_since_start || 'Since the points history began');
+    const sum = (group, key) => entries.reduce((total, entry) => total + Number(entry[group]?.[key] ?? 0), 0);
     const reasons = t.reasons || {};
+    const total = Object.keys(HISTORY_CATEGORY_LABELS).reduce((points, category) => points + sum('gains', category), 0);
     document.getElementById('points-history-gains').replaceChildren(...Object.entries(HISTORY_CATEGORY_LABELS).map(
         ([category, key]) => makeElement('tr', {'data-category': category}, null, row => {
             row.appendChild(makeElement('td', {}, reasons[key] || category));
-            row.appendChild(makeElement('td', {}, Number(entry.gains?.[category] ?? 0).toLocaleString()));
-        })));
-    document.getElementById('points-history-bets').replaceChildren(makeElement('tr', {}, null, row => {
-        HISTORY_BET_KEYS.forEach(key => row.appendChild(makeElement('td', {}, Number(entry.bets?.[key] ?? 0).toLocaleString())));
+            row.appendChild(makeElement('td', {}, sum('gains', category).toLocaleString()));
+        })), makeElement('tr', {class: 'points-history-total'}, null, row => {
+        row.appendChild(makeElement('td', {}, t.history_total || 'Total'));
+        row.appendChild(makeElement('td', {}, total.toLocaleString()));
     }));
+    // the prediction source is the net of the bets
+    document.getElementById('points-history-bets').replaceChildren(makeElement('tr', {}, null, row => {
+        HISTORY_BET_KEYS.forEach(key => row.appendChild(makeElement('td', {}, sum('bets', key).toLocaleString())));
+        row.appendChild(makeElement('td', {}, formatSignedPoints(sum('gains', 'bet'))));
+    }));
+    const shown = all ? bets : bets.filter(bet => String(bet.channel_id) === pointsHistoryChannel);
+    document.getElementById('points-history-bet-list').replaceChildren(
+        ...shown.slice(0, pointsBetsShown).map(bet => buildBetRow(bet, t, now, all)));
+    document.getElementById('points-history-bet-none').hidden = shown.length > 0;
+    document.getElementById('points-history-bet-more').hidden = shown.length <= pointsBetsShown;
+}
+
+function formatSignedPoints(points) {
+    return (points > 0 ? '+' : '') + points.toLocaleString();
+}
+
+// One bet as a <details> row: the summary line, and its fields when opened.
+function buildBetRow(bet, t, now, withChannel) {
+    const id = bet.event_id;
+    const row = makeElement('details', {class: 'points-bet', 'data-event': id});
+    if (pointsBetsOpen.has(id)) row.open = true;
+    row.addEventListener('toggle', () => (row.open ? pointsBetsOpen.add(id) : pointsBetsOpen.delete(id)));
+    const results = {WIN: t.bet_result_won || 'Won', LOSE: t.bet_result_lost || 'Lost', REFUND: t.bet_result_refunded || 'Refunded'};
+    let result = Object.hasOwn(results, bet.result) ? results[bet.result]
+        : now - bet.placed_at < BET_PENDING_SECONDS ? (t.bet_result_pending || 'Pending') : (t.bet_result_no_result || 'No result');
+    if (bet.status === 'sending') result += ' ' + (t.bet_result_unconfirmed || '(unconfirmed)');
+    const net = Number.isInteger(bet.net) ? formatSignedPoints(bet.net) : '';
+    row.appendChild(makeElement('summary', {}, null, summary => {
+        summary.appendChild(makeElement('span', {class: 'points-bet-time'}, formatHistoryTime(bet.placed_at)));
+        if (withChannel) summary.appendChild(makeElement('span', {class: 'points-bet-channel'}, bet.channel ?? bet.login));
+        summary.appendChild(makeElement('span', {class: 'points-bet-title'}, bet.title ?? ''));
+        summary.appendChild(makeElement('span', {class: 'points-bet-result'}, net ? `${result} ${net}` : result));
+    }));
+    const number = value => (Number.isInteger(value) ? value.toLocaleString() : '');
+    const fields = [
+        ['outcome', t.bet_field_outcome || 'Picked', bet.outcome ?? ''],
+        ['stake', t.bet_field_stake || 'Stake', number(bet.stake)],
+        ['odds', t.bet_field_odds || 'Odds', Number.isFinite(bet.odds)
+            ? bet.odds.toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2}) : ''],
+        ['paid', t.bet_field_paid || 'Paid out', number(bet.points_won)],
+        ['net', t.bet_field_net || 'Net', net],
+        ['placed', t.bet_field_placed || 'Placed', formatHistoryTime(bet.placed_at)],
+        ['ended', t.bet_field_ended || 'Ended', Number.isFinite(bet.ended_at) ? formatHistoryTime(bet.ended_at) : ''],
+    ];
+    row.appendChild(makeElement('dl', {class: 'points-bet-fields'}, null, list => fields.forEach(([key, label, value]) => {
+        list.appendChild(makeElement('dt', {}, label));
+        list.appendChild(makeElement('dd', {'data-field': key}, value));
+    })));
+    return row;
+}
+
+// points_bet: one new or changed record replaces the row of its event id; a refused bet leaves the list
+function updatePointsBet(bet) {
+    if (typeof bet?.event_id !== 'string' || !Number.isFinite(bet.placed_at)) return;
+    pointsBets = pointsBets.filter(known => known?.event_id !== bet.event_id);
+    if (bet.status !== 'refused') pointsBets.push(bet);
+    renderPointsHistory();
+}
+
+function onPointsHistoryBetMore() {
+    pointsBetsShown += HISTORY_BET_PAGE;
+    renderPointsHistory();
 }
 
 // the chart is drawn at its element's width: draw it again when that width changes, also when its view opens
@@ -3133,6 +3346,12 @@ function onPointsChartResize() {
 
 function onPointsHistoryChannelChange(event) {
     pointsHistoryChannel = event.target.value;
+    pointsBetsShown = HISTORY_BET_PAGE;
+    renderPointsHistory();
+}
+
+function onPointsHistoryRangeChange(event) {
+    if (event.target.value in HISTORY_RANGES) pointsHistoryRange = event.target.value;
     renderPointsHistory();
 }
 
@@ -3434,6 +3653,8 @@ async function saveIdleChannels(next) {
     renderIdleChannels(next); // the pending order, so a moved row does not jump back while saving
     let saved = false;
     try {
+        // Before the settings have loaded, next lacks the saved channels and would replace them.
+        if (!Array.isArray(state.settings.idle_channels)) throw new Error('settings_not_loaded');
         const response = await fetch('/api/settings', {method: 'POST', headers: {'Content-Type': 'application/json'},
             body: JSON.stringify({idle_channels: next})});
         if (!response.ok) throw new Error(message);
@@ -3544,6 +3765,12 @@ async function importFollows() {
         followImportBusy = false;
         button.disabled = false;
     }
+}
+
+function onPreferSmallChange() {
+    return saveBooleanSetting('prefer_small_streamers', 'prefer-small-streamers', 'prefer-small-error',
+        state.translations.gui?.settings?.prefer_small_streamers_save_error ||
+        'Could not save the small streamers option. Please try again.');
 }
 
 async function onNotificationEventChange(event) {
@@ -3749,6 +3976,12 @@ function applyTranslations(t) {
         const idleInput = document.getElementById('idle-channel-input');
         if (idleInput) idleInput.setAttribute('aria-label', t.gui.settings.idle_channels);
         if (typeof renderIdleChannels === 'function') renderIdleChannels();
+        const preferSmallLabel = document.getElementById('prefer-small-label');
+        if (preferSmallLabel) preferSmallLabel.textContent = t.gui.settings.prefer_small_streamers;
+        const preferSmallHelp = document.getElementById('prefer-small-help');
+        if (preferSmallHelp) preferSmallHelp.textContent = t.gui.settings.prefer_small_streamers_help;
+        const preferSmallError = document.getElementById('prefer-small-error');
+        if (preferSmallError && !preferSmallError.hidden) preferSmallError.textContent = t.gui.settings.prefer_small_streamers_save_error;
         if (typeof renderRewardPriority === 'function') renderRewardPriority();
 
         const dropBlacklistHeader = document.getElementById('settings-drop-blacklist-header');
@@ -3759,6 +3992,11 @@ function applyTranslations(t) {
 
         const dropBlacklistInput = document.getElementById('drop-name-blacklist');
         if (dropBlacklistInput) dropBlacklistInput.placeholder = t.gui.settings.drop_name_blacklist_placeholder;
+
+        const excludedGamesHeader = document.getElementById('settings-excluded-games-header');
+        if (excludedGamesHeader) excludedGamesHeader.textContent = t.gui.settings.excluded_games;
+        const excludedGamesHelp = document.getElementById('settings-excluded-games-help');
+        if (excludedGamesHelp) excludedGamesHelp.textContent = t.gui.settings.excluded_games_help;
 
         const gamesHeader = document.getElementById('settings-games-header');
         if (gamesHeader) gamesHeader.textContent = t.gui.settings.games_to_watch;
@@ -3862,7 +4100,9 @@ function applyTranslations(t) {
         if (eventsTrans) {
             const labels = {
                 'settings-notification-events-header': 'header', 'settings-notification-events-help': 'help',
-                'settings-notify-drop-claimed-label': 'drop_claimed', 'settings-notify-new-release-label': 'new_release'
+                'settings-notify-drop-claimed-label': 'drop_claimed', 'settings-notify-new-release-label': 'new_release',
+                'settings-notify-campaign-ending-label': 'campaign_ending',
+                'settings-notify-mining-problems-label': 'mining_problems'
             };
             for (const [id, key] of Object.entries(labels)) {
                 const element = document.getElementById(id);
@@ -4084,7 +4324,7 @@ function applyTranslations(t) {
             if (label) document.getElementById(id)?.setAttribute('title', label);
         }
 
-        const searchInput = document.getElementById('games-filter');
+        const searchInput = document.getElementById('inventory-game-search');
         if (searchInput) searchInput.placeholder = f.search_placeholder;
 
     }
@@ -4313,6 +4553,7 @@ document.addEventListener('DOMContentLoaded', () => {
     ['mining-hours-always', 'mining-hours-range', 'mining-hours-start', 'mining-hours-end']
         .forEach(id => document.getElementById(id).addEventListener('change', onMiningHoursChange));
     document.getElementById('drop-name-blacklist').addEventListener('change', saveSettings);
+    document.getElementById('excluded-games').addEventListener('change', saveExcludedGames);
     document.getElementById('auto-claim-global')?.addEventListener('change', event =>
         saveAutoClaimSettings('global', null, event.target.checked));
     document.getElementById('allow-unlinked-campaigns').addEventListener('change', onUnlinkedMiningChange);
@@ -4321,6 +4562,8 @@ document.addEventListener('DOMContentLoaded', () => {
     document.getElementById('share-watch-streaks').addEventListener('change', onShareWatchStreaksChange);
     document.getElementById('points-pause-btn').addEventListener('click', togglePointsPause);
     document.getElementById('points-history-channel').addEventListener('change', onPointsHistoryChannelChange);
+    document.getElementById('points-history-range').addEventListener('change', onPointsHistoryRangeChange);
+    document.getElementById('points-history-bet-more').addEventListener('click', onPointsHistoryBetMore);
     document.querySelectorAll('[data-points-setting]').forEach(input =>
         input.addEventListener('change', () => savePointsSetting(input.dataset.pointsSetting)));
     renderPoints();
@@ -4330,6 +4573,7 @@ document.addEventListener('DOMContentLoaded', () => {
     document.getElementById('idle-channel-input').addEventListener('keydown', event => {
         if (event.key === 'Enter') addIdleChannel();
     });
+    document.getElementById('prefer-small-streamers').addEventListener('change', onPreferSmallChange);
     document.querySelectorAll('.notification-event')
         .forEach(input => input.addEventListener('change', onNotificationEventChange));
     // Proxy uses a manual "Set Proxy" button instead of auto-save

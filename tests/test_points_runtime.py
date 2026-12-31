@@ -189,7 +189,9 @@ async def test_a_claim_on_another_channel_is_logged_to_the_points_log():
 
 def reader_setup(answers, *, can_watch=()):
     a, b, c = live_chan(123, "a"), live_chan(7, "b"), live_chan(8, "c")
-    gql = AsyncMock(side_effect=lambda op: answers if isinstance(op, list) else CLAIM_OK)
+    # a single ChannelPointsContext is the watched channel's own read, which the startup read then skips
+    gql = AsyncMock(side_effect=lambda op: answers if isinstance(op, list)
+                    else answer() if op["operationName"] == "ChannelPointsContext" else CLAIM_OK)
     svc, tw, _ = points_setup(watched=a, gql=gql)
     tw.channels = {a.id: a, b.id: b, c.id: c}
     tw.settings.idle_channels = ["a", "b", "c"]
@@ -208,10 +210,10 @@ def claims(tw):
 
 
 @pytest.mark.asyncio
-async def test_read_batches_the_other_live_listed_channels_every_five_minutes():
+async def test_read_batches_the_live_listed_channels_every_five_minutes():
     svc, tw, live = reader_setup([answer(300, claim="open", factors=(0.2,)), answer(50, channel_id="8")])
     await svc._reader.read_due(live, 1000)
-    assert batches(tw) == [["b", "c"]]  # one batch, without the watched channel
+    assert batches(tw) == [["b", "c", "a"]]  # one batch, the watched channel last (no answer here)
     assert svc.balances == {7: 300, 8: 50}
     assert svc.multipliers == {7: (0.2,), 8: ()}
     assert claims(tw) == [{"claimID": "open", "channelID": "7"}]
@@ -223,15 +225,30 @@ async def test_read_batches_the_other_live_listed_channels_every_five_minutes():
 
 
 @pytest.mark.asyncio
-async def test_read_skips_drop_channels_and_reads_nothing_without_other_channels():
+async def test_read_skips_drop_channels_and_reads_nothing_without_a_channel():
     svc, tw, live = reader_setup([answer(1)], can_watch=("b",))
     await svc._reader.read_due(live, 0)
-    assert batches(tw) == [["c"]]
+    assert batches(tw) == [["c", "a"]]
     svc, tw, live = reader_setup([])
-    await svc._reader.read_due(live[:1], 0)  # only the watched channel is live
+    await svc._reader.read_due(live[:1], 0)  # only the watched channel is live: it is read on its own
+    assert batches(tw) == [["a"]]
+    svc, tw, live = reader_setup([], can_watch=("a", "b", "c"))
+    await svc._reader.read_due(live, 0)  # drops can use every channel, the watched one too
     assert batches(tw) == []
+    tw.can_watch = MagicMock(return_value=False)
     await svc._reader.read_due(live, 1)  # not delayed by the empty attempt
-    assert batches(tw) == [["b", "c"]]
+    assert batches(tw) == [["b", "c", "a"]]
+
+
+@pytest.mark.asyncio
+async def test_the_periodic_read_claims_a_bonus_the_watched_channel_missed():
+    # Twitch sends claim-available once and opens no new bonus while one is open: a message lost during a
+    # reload pause (the quiet re-track reads nothing) would stop bonuses on the watched channel for hours
+    svc, tw, live = reader_setup([answer(10), answer(20), answer(900, claim="missed")])
+    await svc._reader.read_due(live, 0)
+    assert batches(tw) == [["b", "c", "a"]]
+    assert svc.balances[123] == 900
+    assert claims(tw) == [{"claimID": "missed", "channelID": "123"}]
 
 
 @pytest.mark.asyncio
@@ -432,6 +449,20 @@ def test_crossing_balances_do_not_switch_the_watch_every_tick(mode):
     assert svc.pick([live[0]], 25).id == 1
 
 
+@pytest.mark.parametrize("mode", ["points_low", "points_high"])
+def test_a_favorite_takes_the_watch_whatever_the_balance_lead(mode):
+    svc, live = priority_service(idle_priority=mode, idle_streak_first=False)
+    live = live[:2]
+    svc._twitch.settings.idle_channel_options = {live[1].login: {"favorite": True}}
+    svc.balances = {1: 5000, 2: 5100} if mode == "points_low" else {1: 5100, 2: 5000}
+    svc.watched = live[0]
+    assert svc.pick(live, 0).id == 2
+    # two favorites: the margin counts between them again
+    svc._twitch.settings.idle_channel_options[live[0].login] = {"favorite": True}
+    svc.balances = {1: 5100, 2: 5000} if mode == "points_low" else {1: 5000, 2: 5100}
+    assert svc.pick(live, 1).id == 1
+
+
 def test_the_margin_applies_only_to_the_balance_orders_and_a_visit_still_takes_over():
     svc, live = priority_service(idle_priority="list", idle_streak_first=False)
     svc.balances = {1: 5000, 2: 5100}
@@ -494,6 +525,7 @@ def test_no_recovery_visit(how):
         full_visit(svc, live, 1)
     if how == "gain":
         svc._twitch.watching_channel = SimpleNamespace(get_with_default=lambda d: d)
+        svc._twitch.logged_in_user_id = lambda: 1
         asyncio.run(svc.process_points(1, earned("WATCH_STREAK", channel_id="1")))
     elif how == "off":
         svc._twitch.settings.streak_recovery = False
@@ -521,7 +553,7 @@ def test_a_recovery_visit_that_gets_the_bonus_ends_recovery():
 async def test_tick_logs_first_and_recovery_visits_to_the_points_log():
     svc, tw = loop_service([fake(1, 10)])
     svc._task = MagicMock(done=lambda: False)
-    svc._reader = SimpleNamespace(read_due=AsyncMock())
+    svc._reader = SimpleNamespace(read_new=AsyncMock(return_value=False), read_due=AsyncMock(), note_read=MagicMock())
     await svc._tick()
     tw.gui.points.log.assert_called_with("visit_started", channel="c1")
     svc.visit, svc.visited = None, {10: 1}

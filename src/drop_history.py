@@ -4,8 +4,8 @@ drop_history.py — Claimed drop history with CSV/JSON export.
 Usage:
     from src.drop_history import DropHistory
 
-    history = DropHistory(data_dir)          # opens or creates history.json
-    history.record(drop, campaign)           # call right after drop.claim()
+    history = DropHistory(data_dir)          # loads drop_history.json
+    history.record(drop, campaign)           # after confirmation, before notifications
     history.to_csv()                         # returns CSV string
     history.get_entries(game="Valorant")     # filtered entries list
 """
@@ -30,7 +30,6 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger("TwitchDrops.drop_history")
 
-# Name of the persistent history file stored inside the data directory
 HISTORY_FILENAME = "drop_history.json"
 
 # Increment this if the file schema ever changes so old files can be migrated
@@ -66,55 +65,45 @@ class DropHistory:
     def __init__(self, data_dir: Path) -> None:
         self._path = data_dir / HISTORY_FILENAME
         self._entries: list[HistoryEntry] = []
+        self._ids: set[str] = set()
         self._dirty = False
         self._save_disabled = False
         self._load()
-
-    # ------------------------------------------------------------------
-    # Public API
-    # ------------------------------------------------------------------
 
     def record(
         self, drop: TimedDrop, campaign: DropsCampaign, entry_id: str | None = None
     ) -> bool:
         """
         Persist a claimed drop to history.
-        Call this immediately after ``await drop.claim()`` returns.
+        Record confirmed claims before awaiting dashboard or provider notifications.
         Return whether the entry is saved. A duplicate retries a previous failed disk write.
         """
         drop_id: str = entry_id or drop.id
 
         # Skip if this drop was already recorded (e.g. restart replaying events)
-        if any(e["id"] == drop_id for e in self._entries):
+        if drop_id in self._ids:
             logger.debug(f"Drop {drop_id} already in history, skipping.")
             if self._dirty:
                 self._dirty = not self._save(self._entries)
             return not self._dirty
-
-        # Collect reward names; fall back gracefully if the API shape differs
-        benefits: list[str] = []
-        try:
-            benefits = [b.name for b in drop.benefits]
-        except Exception:
-            try:
-                # rewards_text() returns a single formatted string — wrap in a list
-                benefits = [drop.rewards_text()]
-            except Exception:
-                benefits = []
 
         entry: HistoryEntry = {
             "id": drop_id,
             "claimed_at": datetime.now(UTC).isoformat(),
             "game": campaign.game.name,
             "campaign": campaign.name,
-            # Prefer the structured .name attribute; fall back to rewards_text()
-            "drop_name": drop.name if hasattr(drop, "name") else drop.rewards_text(),
-            "benefits": benefits,
+            "drop_name": drop.name,
+            "benefits": [b.name for b in drop.benefits if b.name],
             "required_minutes": drop.required_minutes,
             "campaign_id": campaign.id,
         }
 
+        # A single entry the loader rejects would quarantine the entire file on restart.
+        if not self._valid_entry(entry):
+            logger.warning("Cannot record claim with invalid history fields.")
+            return False
         self._entries.append(entry)
+        self._ids.add(drop_id)
         self._dirty = not self._save(self._entries)
         if not self._dirty:
             logger.info(f"Recorded drop: {entry['game']} — {entry['drop_name']}")
@@ -137,7 +126,6 @@ class DropHistory:
             since:       Only entries claimed on or after this UTC datetime.
             limit:       Maximum number of entries to return.
         """
-        # Reverse so the caller always gets the most recent entries first
         result = list(reversed(self._entries))
 
         if game:
@@ -187,7 +175,7 @@ class DropHistory:
                 e["game"],
                 e["campaign"],
                 e["drop_name"],
-                "; ".join(e["benefits"]),   # multiple rewards joined with semicolons
+                "; ".join(e["benefits"]),
                 e["required_minutes"],
                 e["id"],
                 e["campaign_id"],
@@ -211,8 +199,7 @@ class DropHistory:
         """Return {YYYY-MM: drop_count}, sorted chronologically."""
         counts: dict[str, int] = {}
         for e in self._entries:
-            # Slice the ISO-8601 string to get just the year-month portion
-            month = e["claimed_at"][:7]   # e.g. "2026-08"
+            month = e["claimed_at"][:7]
             counts[month] = counts.get(month, 0) + 1
         return dict(sorted(counts.items()))
 
@@ -221,13 +208,10 @@ class DropHistory:
         if not self._save([]):
             return False
         self._entries.clear()
+        self._ids.clear()
         self._dirty = False
         logger.warning("Drop history cleared.")
         return True
-
-    # ------------------------------------------------------------------
-    # Internal helpers
-    # ------------------------------------------------------------------
 
     def _load(self) -> None:
         """Read history from disk, retaining any file that cannot be loaded."""
@@ -244,14 +228,25 @@ class DropHistory:
                     or data["version"] != HISTORY_VERSION):
                 raise ValueError("Unknown drop history format")
             entries = data.get("entries")
-            if not isinstance(entries, list) or not all(self._valid_entry(e) for e in entries):
+            if not isinstance(entries, list):
                 raise ValueError("Invalid drop history entries")
+            for entry in entries:
+                # Older v1 writers could save null drop or reward names from Twitch.
+                if isinstance(entry, dict):
+                    if "drop_name" in entry and entry["drop_name"] is None:
+                        entry["drop_name"] = ""
+                    names = entry.get("benefits")
+                    if isinstance(names, list) and None in names:
+                        entry["benefits"] = [name for name in names if name is not None]
+                if not self._valid_entry(entry):
+                    raise ValueError("Invalid drop history entry")
         except (ValueError, RecursionError):
             self._quarantine()
         except OSError as exc:
             self._disable_saving(exc)
         else:
             self._entries = entries
+            self._ids = {e["id"] for e in entries}
             logger.debug("Loaded %d history entries.", len(entries))
 
     @staticmethod
@@ -263,11 +258,14 @@ class DropHistory:
             return False
         text_fields = ("id", "claimed_at", "game", "campaign", "drop_name", "campaign_id")
         fields = (entry[field] for field in text_fields)
-        for value in chain(fields, benefits):
-            if not isinstance(value, str):
-                return False
-            value.encode("utf-8")
-        return datetime.fromisoformat(entry["claimed_at"]).tzinfo is not None
+        try:
+            for value in chain(fields, benefits):
+                if not isinstance(value, str):
+                    return False
+                value.encode("utf-8")
+            return datetime.fromisoformat(entry["claimed_at"]).tzinfo is not None
+        except ValueError:
+            return False
 
     def _quarantine(self) -> None:
         """Move the unusable file to a new backup path in the same directory."""

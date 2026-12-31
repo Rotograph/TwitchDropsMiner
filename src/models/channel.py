@@ -33,7 +33,7 @@ from src.utils.json_utils import isonow, json_minify
 
 if TYPE_CHECKING:
     from src.core.client import Twitch
-    from src.web.gui_manager import ChannelList
+    from src.web.managers.channels import ChannelListManager
 
 
 logger = logging.getLogger("TwitchDrops")
@@ -99,6 +99,8 @@ class Stream:
             viewers=stream["viewersCount"],
             title=settings["title"],
         )
+        # A channel whose flag is verified has none until Twitch confirms it.
+        result.drops_enabled = not channel._verify_drops
         if channel._stream is not None and result == channel._stream:
             result._stream_url = channel._stream._stream_url
         return result
@@ -216,7 +218,7 @@ class Channel:
         verify_drops: bool = False,
     ):
         self._twitch: Twitch = twitch
-        self._gui_channels: ChannelList = twitch.gui.channels
+        self._gui_channels: ChannelListManager = twitch.gui.channels
         self.id: int = int(id)
         self._login: str = login
         self._display_name: str | None = display_name
@@ -473,7 +475,10 @@ class Channel:
         stream = copy(channel._stream)
         if stream is not None:
             stream.channel = self
-            if stream == self._stream and not channel._verify_drops:
+            if stream == self._stream and (
+                not channel._verify_drops
+                or channel.acl_based and self.drops_enabled and stream.game == self.game
+            ):
                 # Preserve drop eligibility of the discovered copy for this broadcast.
                 stream.drops_enabled = self.drops_enabled
         self._set_stream(stream)
@@ -510,13 +515,18 @@ class Channel:
             except ExitRequest:
                 raise
             except READ_ERRORS as exc:
-                # liveness and game still apply; the same broadcast keeps its last checked flag,
+                # liveness and game still apply; the same broadcast and game keep the last checked flag,
                 # a new one is without drops until a read succeeds (never the default True)
                 if not self.drops_unverified:  # once per failing streak, retried on viewcount events
                     logger.warning(f"Drops check failed for channel {self.id}: {type(exc).__name__}")
                 self.drops_unverified = True
                 old = self._stream
-                stream.drops_enabled = old.drops_enabled if old is not None and old == stream else False
+                stream.drops_enabled = (
+                    old is not None and old == stream and old.game == stream.game and old.drops_enabled
+                )
+            if self.acl_based and stream == self._stream and stream.game == self.game:
+                # AvailableDrops lists regular campaigns only: keep a flag confirmed for this broadcast.
+                stream.drops_enabled = stream.drops_enabled or self.drops_enabled
         elif not stream.drops_enabled:
             stream.drops_enabled = await self.fetch_drops_enabled(stream.game)
         return stream
@@ -530,6 +540,11 @@ class Channel:
         response = await self._twitch.gql_request(
             GQL_OPERATIONS["AvailableDrops"].with_variables({"channelID": str(self.id)})
         )
+        return self.listed_campaigns(response)
+
+    @staticmethod
+    def listed_campaigns(response: JsonType) -> list[JsonType]:
+        """The campaigns in an AvailableDrops response. Raises one of READ_ERRORS for an unreliable one."""
         if not isinstance(response, dict) or response.get("errors"):
             raise MinerException("No reliable AvailableDrops response")
         campaigns = response["data"]["channel"]["viewerDropCampaigns"]
@@ -725,8 +740,7 @@ class Channel:
         return succeeded
 
     async def _watch_response(self, method: str, url: URLType | URL) -> tuple[int, str]:
-        headers = {"Connection": "close"} if method == "GET" else {}
-        async with self._twitch.request(method, url, headers=headers) as response:
+        async with self._twitch.request(method, url) as response:
             return response.status, await response.text() if method == "GET" else ""
 
     async def send_watch(self, *, side: bool = False) -> bool:

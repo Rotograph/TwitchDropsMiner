@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import signal
+import ssl
 import sys
 import traceback
 import warnings
@@ -12,8 +13,16 @@ from pathlib import Path
 import truststore
 
 
+def trust_system_certificates() -> None:
+    """Check servers against the system's CA certificates. Call it before aiohttp is imported."""
+    # On Linux truststore only makes OpenSSL read its own CA file, but again for every connection.
+    # Without it aiohttp reads that file once, on import.
+    if sys.platform != "linux" or ssl.get_default_verify_paths().cafile is None:
+        truststore.inject_into_ssl()
+
+
 if __name__ == "__main__":
-    truststore.inject_into_ssl()
+    trust_system_certificates()
 
     from src.config import DEFAULT_LANG, FILE_FORMATTER
     from src.config.settings import Settings

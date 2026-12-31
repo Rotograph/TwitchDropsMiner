@@ -2,9 +2,13 @@ from __future__ import annotations
 
 import json
 import logging
-from typing import TypedDict, cast
+from typing import TYPE_CHECKING, TypedDict
 
 from src.config import DEFAULT_LANG, LANG_PATH
+
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 
 class StatusMessages(TypedDict):
@@ -236,6 +240,7 @@ class GUIInventory(TypedDict):
     card_view: str
     list_view: str
     no_campaigns: str
+    no_matching_campaigns: str
     status: GUIInvStatus
     starts: str
     ends: str
@@ -277,6 +282,8 @@ class GUINotificationEventSettings(TypedDict):
     help: str
     drop_claimed: str
     new_release: str
+    campaign_ending: str
+    mining_problems: str
     save_error: str
 
 
@@ -325,6 +332,9 @@ class GUISettings(TypedDict):
     share_watch_streaks: str
     share_watch_streaks_help: str
     share_watch_streaks_save_error: str
+    prefer_small_streamers: str
+    prefer_small_streamers_help: str
+    prefer_small_streamers_save_error: str
     general: GUISettingsGeneral
     tab_mining: str
     tab_games: str
@@ -350,6 +360,8 @@ class GUISettings(TypedDict):
     games_help: str
     priority_list_only: str
     priority_list_only_save_error: str
+    excluded_games: str
+    excluded_games_help: str
     search_games: str
     add_game: str
     add_game_hint: str
@@ -514,6 +526,19 @@ class GUIPoints(TypedDict):
     watch_slots_two: str
     watch_slots_help: str
     side_watching: str
+    side_idle_status: str
+    side_reason_count: str
+    side_reason_mining_hours: str
+    side_reason_offline: str
+    side_reason_banned: str
+    side_reason_drop_channel: str
+    side_reason_drops_usable: str
+    side_reason_campaign: str
+    side_reason_check_failed: str
+    side_reason_not_checked: str
+    side_reason_visited_or_limit: str
+    side_reason_none_live: str
+    balance_stored: str
     predictions_header: str
     predictions_enabled: str
     predictions_enabled_help: str
@@ -569,6 +594,10 @@ class GUIPoints(TypedDict):
     import_follows_login: str
     history_header: str
     history_channel: str
+    history_range: str
+    history_range_day: str
+    history_range_week: str
+    history_range_month: str
     history_empty: str
     history_chart: str
     history_col_source: str
@@ -577,7 +606,27 @@ class GUIPoints(TypedDict):
     history_bet_won: str
     history_bet_lost: str
     history_bet_refunded: str
-    history_bet_points_won: str
+    history_bet_net: str
+    history_total: str
+    history_since: str
+    history_since_start: str
+    history_all_channels: str
+    history_bet_list: str
+    history_bet_none: str
+    history_bet_more: str
+    bet_result_won: str
+    bet_result_lost: str
+    bet_result_refunded: str
+    bet_result_pending: str
+    bet_result_no_result: str
+    bet_result_unconfirmed: str
+    bet_field_outcome: str
+    bet_field_stake: str
+    bet_field_odds: str
+    bet_field_paid: str
+    bet_field_net: str
+    bet_field_placed: str
+    bet_field_ended: str
     reasons: GUIPointsReasons
 
 
@@ -700,12 +749,17 @@ class PointsLog(TypedDict):
     bet_skipped: str
     bet_failed: str
     bet_unknown: str
+    bet_not_recorded: str
     raid_joined: str
     raid_failed: str
     moment_claimed: str
     chat_joined: str
     chat_left: str
     topic_limit: str
+    side_stopped: str
+    side_idle: str
+    side_idle_none_live: str
+    side_again: str
 
 
 class PointsMessages(TypedDict):
@@ -726,31 +780,30 @@ class Translation(TypedDict):
 class Translator:
     def __init__(self) -> None:
         self.logger: logging.Logger = logging.getLogger("TwitchDropsMiner.i18n.Translator")
-        self._langs: dict[str, Translation] = {}
+        self._files: dict[str, Path] = {}
         self.current_language: str
         self.t: Translation
-        # load available languages from JSON files by reading language_name field
+        # Read every file to list the usable languages, but keep only the active one in memory.
         for filepath in LANG_PATH.glob("*.json"):
             with filepath.open("r", encoding="utf-8") as json_file:
                 try:
-                    loaded_translation: Translation = json.load(json_file)
-                    self._langs[loaded_translation["language_name"]] = loaded_translation
+                    self._files[json.load(json_file)["language_name"]] = filepath
                 except Exception as e:
                     # if we can't read the file, skip it
                     self.logger.warning(f"Failed to load language file {filepath}: {e}")
                     continue
-        self._langs = dict(sorted(self._langs.items()))
+        self._files = dict(sorted(self._files.items()))
         self.set_language(DEFAULT_LANG)
 
     def get_languages(self) -> list[str]:
-        return list(self._langs.keys())
+        return list(self._files)
 
     def set_language(self, language: str):
-        if language not in self._langs:
+        if language not in self._files:
             raise ValueError(f"Unrecognized language {language}")
 
+        self.t = json.loads(self._files[language].read_text(encoding="utf-8"))
         self.current_language = language
-        self.t = cast(Translation, self._langs.get(language))
 
 
 _ = Translator()

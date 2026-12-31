@@ -53,6 +53,7 @@ default_settings = {
     "claim_channel_points": True,
     # off by default: a share posts a visible notice in the streamer's chat under the user's name
     "share_watch_streaks": False,
+    "excluded_games": [],
     "games_to_watch": [],
     "idle_channels": [],
     # per-channel overrides of the options below, keyed by a listed login (ChannelOptionSettings)
@@ -82,6 +83,7 @@ default_settings = {
     "language": DEFAULT_LANG,
     "last_notified_releases": {"telegram": "", "discord": ""},
     "prefer_followed_channels": False,
+    "prefer_small_streamers": False,
     "priority_list_only": True,
     "reward_priority": [],
     "inventory_filters": {
@@ -113,6 +115,8 @@ default_settings = {
     "notification_events": {
         "drop_claimed": True,
         "new_release": False,
+        "campaign_ending": False,
+        "mining_problems": False,
     },
     "notification_events_revision": 0,
     "proxy": "",
@@ -384,6 +388,7 @@ class Settings:
     drop_name_blacklist: list[str]
     claim_channel_points: bool
     share_watch_streaks: bool
+    excluded_games: list[str]
     games_to_watch: list[str]
     idle_channels: list[str]
     idle_channel_options: dict[str, dict[str, Any]]
@@ -410,6 +415,7 @@ class Settings:
     last_notified_releases: dict[str, str]
     reward_priority: list[str]
     prefer_followed_channels: bool
+    prefer_small_streamers: bool
     priority_list_only: bool
     inventory_filters: InventoryFilters
     inventory_list_view: bool
@@ -427,9 +433,14 @@ class Settings:
         self.load()
 
     def load(self):
-        # TODO: remvoe customized serde in the future
         # Migrate filters before the generic merge discards their previous key.
-        settings = json_load(SETTINGS_PATH, deepcopy(default_settings), merge=False)
+        try:
+            settings = json_load(SETTINGS_PATH, deepcopy(default_settings), merge=False)
+        except (ValueError, TypeError, KeyError, OverflowError):
+            # Never start with a different proxy or claim policy after a failed read.
+            raise ValueError(
+                "Cannot read settings.json. Restore a valid backup or repair the file before startup."
+            ) from None
         filters = settings.get("inventory_filters")
         settings["inventory_filters"] = InventoryFilterSettings.normalize(
             filters if isinstance(filters, dict) else {}
@@ -493,6 +504,7 @@ class Settings:
         self.drop_name_blacklist = DropIgnorePolicy.normalize_keywords(
             self.drop_name_blacklist
         )
+        self.excluded_games = DropIgnorePolicy.normalize_keywords(self.excluded_games)
 
     def save(self) -> None:
         self.reward_priority = RewardPriority.normalize(self.reward_priority)
@@ -506,5 +518,6 @@ class Settings:
         self.drop_name_blacklist = DropIgnorePolicy.normalize_keywords(
             self.drop_name_blacklist
         )
+        self.excluded_games = DropIgnorePolicy.normalize_keywords(self.excluded_games)
         values = vars(self).copy()
         json_save(SETTINGS_PATH, values, sort=True)

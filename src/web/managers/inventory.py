@@ -2,18 +2,17 @@
 
 from __future__ import annotations
 
-import asyncio
 import logging
 from collections.abc import Iterable, Mapping
 from typing import TYPE_CHECKING, Any
 
 from src.models import RewardCampaign
+from src.web.managers.broadcaster import track_task
 
 
 if TYPE_CHECKING:
     from src.models import DropsCampaign, TimedDrop
     from src.web.managers.broadcaster import WebSocketBroadcaster
-    from src.web.managers.cache import ImageCache
 
 
 logger = logging.getLogger("TwitchDrops")
@@ -26,9 +25,8 @@ class InventoryManager:
     broadcasting real-time updates as those drops are mined and claimed.
     """
 
-    def __init__(self, broadcaster: WebSocketBroadcaster, cache: ImageCache):
+    def __init__(self, broadcaster: WebSocketBroadcaster):
         self._broadcaster = broadcaster
-        self._cache = cache
         self._campaigns: dict[str, dict[str, Any]] = {}
         self._batch_mode: bool = False
 
@@ -118,7 +116,7 @@ class InventoryManager:
     def clear(self):
         """Clear all campaigns from inventory."""
         self._campaigns.clear()
-        asyncio.create_task(self._broadcaster.emit("inventory_clear", {}))
+        track_task(self._broadcaster.emit("inventory_clear", {}))
 
     async def add_campaign(self, campaign: DropsCampaign):
         """Add a campaign to the inventory display.
@@ -157,7 +155,7 @@ class InventoryManager:
                 # claiming one can still change whether a visible dependent drop is
                 # mineable. Re-broadcast the complete inventory using the established
                 # batch contract instead of sending an invalid hidden-drop update.
-                asyncio.create_task(
+                track_task(
                     self._broadcaster.emit(
                         "inventory_batch_update",
                         {"campaigns": list(self._campaigns.values())},
@@ -165,7 +163,7 @@ class InventoryManager:
                 )
                 return
             campaign_progress = self._campaign_progress(campaign_data["drops"])
-            asyncio.create_task(
+            track_task(
                 self._broadcaster.emit(
                     "drop_update",
                     {
@@ -184,7 +182,7 @@ class InventoryManager:
             if (campaign_data := self._serialize_campaign(campaign)) is not None:
                 refreshed[campaign.id] = campaign_data
         self._campaigns = refreshed
-        asyncio.create_task(
+        track_task(
             self._broadcaster.emit(
                 "inventory_batch_update", {"campaigns": list(refreshed.values())}
             )

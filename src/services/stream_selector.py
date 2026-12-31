@@ -1,22 +1,22 @@
-from datetime import UTC, datetime, timedelta
+from collections.abc import Iterator
+from datetime import UTC, datetime
 
+from src.config.constants import MINING_LOOKAHEAD
 from src.config.reward_priority import RewardPriority
 from src.config.settings import Settings
 from src.models.campaign import DropsCampaign
+from src.models.drop import TimedDrop
 from src.models.game import Game
 from src.services.game_order import TemporaryGameOrder
 
 
 class StreamSelector:
-    def _get_wanted_drops(
-        self, campaign: DropsCampaign, mining_benefits: dict[str, bool], now: datetime,
-        policy: RewardPriority | None = None
-    ) -> list[dict]:
-        wanted_drops = []
-        drops = list(campaign.drops)
-        if policy is not None and policy.enabled:
-            drops.sort(key=policy.eligible_drop_key)
-        for drop in drops:
+    @staticmethod
+    def iter_wanted_drop_benefits(
+        campaign: DropsCampaign, mining_benefits: dict[str, bool], now: datetime,
+    ) -> Iterator[tuple[TimedDrop, list[str]]]:
+        """Yield queue-eligible drops and wanted benefits, including sequential rewards."""
+        for drop in campaign.drops:
             if (
                 not drop.is_watch_drop
                 or drop.is_claimed
@@ -30,19 +30,30 @@ class StreamSelector:
 
             filtered_benefits = drop.get_wanted_unclaimed_benefits(mining_benefits)
 
-            if len(filtered_benefits) > 0:
-                wanted_drops.append({
-                    "id": drop.id,
-                    "name": drop.name,
-                    "benefits": filtered_benefits,
-                    "image_url": next(
-                        (b.image_url for b in drop.benefits if b.is_wanted(mining_benefits) and b.image_url), None
-                    ),
-                    "current_minutes": drop.current_minutes,
-                    "required_minutes": drop.required_minutes,
-                    "progress": drop.progress,
-                })
-        return wanted_drops
+            if filtered_benefits:
+                yield drop, filtered_benefits
+
+    def _get_wanted_drops(
+        self, campaign: DropsCampaign, mining_benefits: dict[str, bool], now: datetime,
+        policy: RewardPriority | None = None,
+    ) -> list[dict]:
+        drops = list(self.iter_wanted_drop_benefits(campaign, mining_benefits, now))
+        if policy is not None and policy.enabled:
+            drops.sort(key=lambda entry: policy.eligible_drop_key(entry[0]))
+        return [
+            {
+                "id": drop.id,
+                "name": drop.name,
+                "benefits": benefits,
+                "image_url": next(
+                    (b.image_url for b in drop.benefits if b.is_wanted(mining_benefits) and b.image_url), None
+                ),
+                "current_minutes": drop.current_minutes,
+                "required_minutes": drop.required_minutes,
+                "progress": drop.progress,
+            }
+            for drop, benefits in drops
+        ]
 
     def _append_unlisted_games(
         self,
@@ -55,7 +66,10 @@ class StreamSelector:
         if getattr(settings, "priority_list_only", True) is not False:
             return
 
-        selected_names = {game_name.lower() for game_name in settings.games_to_watch}
+        # The Mining list wins: its games are queued before this fallback runs.
+        skipped_names = {
+            name.lower() for name in (*settings.games_to_watch, *getattr(settings, "excluded_games", []))
+        }
         queued_ids = {
             game["game_obj"].id
             for game in wanted_games
@@ -65,7 +79,7 @@ class StreamSelector:
         unlisted_campaigns: dict[int, dict] = {}
         for campaign in campaigns:
             campaign_game = campaign.game
-            if campaign_game.name.lower() in selected_names or campaign_game.id in queued_ids:
+            if campaign_game.name.lower() in skipped_names or campaign_game.id in queued_ids:
                 continue
             if not campaign.can_earn_within(stamp):
                 continue
@@ -114,7 +128,7 @@ class StreamSelector:
         games_to_watch = settings.games_to_watch
         mining_benefits = settings.mining_benefits
         now = datetime.now(UTC)
-        next_hour = now + timedelta(hours=1)
+        next_hour = now + MINING_LOOKAHEAD
 
         for game_name in games_to_watch:
             wanted_campaigns = []

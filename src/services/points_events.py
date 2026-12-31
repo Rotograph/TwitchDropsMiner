@@ -16,12 +16,14 @@ from src.config import (
     WebsocketTopic,
 )
 from src.exceptions import ExitRequest, MinerException
-from src.services.points_common import error_code, remember
+from src.services.points_common import NOT_SENT, error_code, forget, remember
 from src.services.predictions import Predictions
 from src.utils import task_wrapper
 
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from src.config import GQLOperation, JsonType
     from src.core.client import Twitch
     from src.services.idle_watch import IdleWatchService
@@ -53,9 +55,9 @@ class PointsEvents:
         self._topics: dict[str, WebsocketTopic] = {}
         # the last sync could not add every topic; logged once until all fit again
         self._limited = False
-        # raid and moment ids acted on (or tried): never sent twice
-        self._raids: dict[str, None] = {}
-        self._moments: dict[str, None] = {}
+        # raid and moment ids acted on (or tried): never sent twice; the value belongs to one try
+        self._raids: dict[str, object] = {}
+        self._moments: dict[str, object] = {}
 
     def _wanted(self) -> list[WebsocketTopic]:
         svc = self._service
@@ -118,29 +120,58 @@ class PointsEvents:
             self._twitch.gui.points.log("topic_limit")
         self._limited = limited
 
-    def clear(self) -> None:
-        """Unsubscribe every topic and drop the open predictions when the loop stops."""
-        if self._topics:
+    def make_room(self, topics: int) -> bool:
+        """Give up the event topics when new channels need the room; the next sync() restores what fits."""
+        used = sum(len(ws.topics) for ws in self._twitch.websocket.websockets)
+        if self._topics and MAX_WEBSOCKETS * WS_TOPICS_LIMIT - used < topics:
             self._twitch.websocket.remove_topics(list(self._topics))
             self._topics.clear()
+            return True
+        return False
+
+    def clear(self, *, results: bool = False) -> None:
+        """Unsubscribe the topics and drop the open predictions when the loop stops.
+
+        The result topic stays while a bet waits for its result (Twitch sends it once), unless results is set.
+        """
+        if self._topics:
+            kept = None
+            if not results and (user_id := self._twitch.logged_in_user_id()) is not None and self.predictions.open_bets:
+                kept = WebsocketTopic.as_str("User", "Predictions", user_id)
+            gone = [name for name in self._topics if name != kept]
+            self._twitch.websocket.remove_topics(gone)
+            for name in gone:
+                del self._topics[name]
         self._limited = False
         self.predictions.clear()
 
     def reset(self) -> None:
         """Forget the ids acted on with the account."""
-        self.clear()
+        self.clear(results=True)
         self.predictions.reset()
         self._raids.clear()
         self._moments.clear()
 
-    async def send(self, op: GQLOperation, *, single_attempt: bool = False) -> tuple[JsonType | None, str | None]:
-        """Send a mutation: (reply, None), or (None, the failure's type name). Never resent here."""
-        op.single_attempt = single_attempt
+    async def send(
+        self, op: GQLOperation, allowed: Callable[[], bool],
+    ) -> tuple[JsonType | None, str | None]:
+        """Send a mutation once: (reply, None), or (None, the failure's type name). Never resent here.
+
+        The code is NOT_SENT when it never left the request queue: allowed() was False when its turn
+        came, another login started, or the wait (for a login, for example) took too long.
+        """
+        op.single_attempt = True
+        op.dispatch_allowed = guard = self._service.dispatch_guard(allowed)
         try:
             return await asyncio.wait_for(self._twitch.gql_request(op), MUTATION_TIMEOUT), None
         except ExitRequest:
-            raise
+            if guard.passed:
+                raise
+            return None, NOT_SENT  # shutting down before its turn came
         except (MinerException, aiohttp.ClientError, TimeoutError) as exc:
+            if not guard.passed:
+                logger.info("Twitch request %s not sent (%s)", op["operationName"], type(exc).__name__)
+                return None, NOT_SENT
             # exception type only: a reply body could carry account data
             logger.warning("Twitch request %s failed (%s)", op["operationName"], type(exc).__name__)
             return None, type(exc).__name__
@@ -156,14 +187,21 @@ class PointsEvents:
         if not isinstance(raid, dict) or not isinstance(raid_id, str) or not raid_id or raid_id in self._raids:
             return
         target = raid.get("target_login") if isinstance(raid.get("target_login"), str) else "?"
-        channel = self._service.idle_watched(channel_id)
-        if channel is None or not self._service.may_act(channel, "follow_raids"):
+        service = self._service
+        channel = service.idle_watched(channel_id)
+        if channel is None or not service.may_act(channel, "follow_raids"):
             return
-        remember(self._raids, raid_id)
+        attempt = object()
+        remember(self._raids, raid_id, attempt)
         # sent once: it is visible to the streamer and the raid target
         response, code = await self.send(
-            GQL_OPERATIONS["JoinRaid"].with_variables({"input": {"raidID": raid_id}}), single_attempt=True,
+            GQL_OPERATIONS["JoinRaid"].with_variables({"input": {"raidID": raid_id}}),
+            lambda: service.idle_watched(channel_id) is not None and service.may_act(channel, "follow_raids"),
         )
+        if code == NOT_SENT:
+            # a later update of the raid may still join it
+            forget(self._raids, raid_id, attempt)
+            return
         if response is not None:
             code = error_code(response, "joinRaid")
         if code is not None:
@@ -186,11 +224,15 @@ class PointsEvents:
         channel = self._service.listed(str(channel_id))
         if channel is None or not self._service.may_act(channel, "claim_moments"):
             return
-        remember(self._moments, moment_id)
+        attempt = object()
+        remember(self._moments, moment_id, attempt)
         response, code = await self.send(
             GQL_OPERATIONS["CommunityMomentCallout_Claim"].with_variables({"input": {"momentID": moment_id}}),
-            single_attempt=True,
+            lambda: self._service.may_act(channel, "claim_moments"),
         )
+        if code == NOT_SENT:
+            forget(self._moments, moment_id, attempt)
+            return
         if response is not None:
             code = error_code(response, "claimCommunityMoment")
         if code is not None:

@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Literal
 from urllib.parse import quote
 
 import socketio
+import uvicorn
 from fastapi import FastAPI, HTTPException
 from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
@@ -41,13 +42,12 @@ from src.version import __version__
 from src.web.auth import AuthAPI, AuthMiddleware, AuthSocketServer, WebAuth
 from src.web.diagnostics_api import DiagnosticsAPI
 from src.web.helper_api import HelperAPI
+from src.web.server import DashboardServer
 from src.web.session_api import SessionAPI
 from src.web.session_viewer import SessionViewer
 
 
 if TYPE_CHECKING:
-    import uvicorn
-
     from src.core.client import Twitch
     from src.web.gui_manager import WebGUIManager
 
@@ -76,7 +76,7 @@ async def validation_error(request, exc):
 # Global references (set by main.py)
 gui_manager: WebGUIManager | None = None
 twitch_client: Twitch | None = None
-_server_instance: uvicorn.Server | None = None
+_server_instance: DashboardServer | None = None
 
 session_api = SessionAPI(web_auth, lambda: twitch_client)
 app.include_router(session_api.router)
@@ -103,10 +103,12 @@ class SettingsUpdate(BaseModel):
     auto_claim: dict | None = None
     games_to_watch: list[str] | None = None
     drop_name_blacklist: list[str] | None = None
+    excluded_games: list[str] | None = None
     dark_mode: bool | None = None
     language: str | None = None
     priority_list_only: bool | None = None
     prefer_followed_channels: StrictBool | None = None
+    prefer_small_streamers: StrictBool | None = None
     reward_priority: list[str] | None = None
     idle_channels: list[str] | None = None
     idle_channel_options: dict | None = None
@@ -211,9 +213,6 @@ class TelegramTestRequest(BaseModel):
     telegram_chat_id: str
 
 
-# ==================== REST API Endpoints ====================
-
-
 @app.get("/", response_class=HTMLResponse)
 async def serve_index():
     """Serve the main web interface"""
@@ -243,6 +242,9 @@ async def get_status():
         "login": gui_manager.login.get_status(),
         "manual_mode": twitch_client.get_manual_mode_info(),
         "pause": twitch_client.pause_info(),
+        "current_drop": gui_manager.progress.get_mined_drop(
+            twitch_client.watching_channel.get_with_default(None)
+        ),
     }
 
 
@@ -360,14 +362,28 @@ async def verify_proxy(request: ProxyVerifyRequest):
             return {"success": False, "message": "Re-enter the proxy password"}
     if not proxy_url:
         return {"success": False, "message": "Proxy URL is empty"}
+    # Report a URL that server renewal rejects (e.g. SOCKS with a password) instead of testing it.
+    from src.auth.server_renewal import BrowserProxy
+    from src.auth.session_bundle import SessionError
+    from src.utils import proxy_connector, request_proxy
+
+    try:
+        BrowserProxy.from_setting(proxy_url)
+    except SessionError:
+        return {
+            "success": False,
+            "message": "Use one http:// or https:// proxy URL (host and optional port, no path), "
+            "or socks5:// or socks5h:// with a port and no user name or password; "
+            "percent-encode special characters in the user name and password",
+        }
 
     try:
         start_time = time.time()
         # Test connection to Twitch
         async with (
-            aiohttp.ClientSession() as session,
+            aiohttp.ClientSession(connector=proxy_connector(proxy_url)) as session,
             session.get(
-                "https://www.twitch.tv", proxy=proxy_url, timeout=aiohttp.ClientTimeout(total=10)
+                "https://www.twitch.tv", proxy=request_proxy(proxy_url), timeout=aiohttp.ClientTimeout(total=10)
             ) as response,
         ):
             if twitch_client is not None:
@@ -433,11 +449,11 @@ async def test_telegram(request: TelegramTestRequest):
     bot_token = (request.telegram_bot_token or "").strip()
     chat_id = (request.telegram_chat_id or "").strip()
     if gui_manager is not None:
-        stored_settings = getattr(gui_manager.settings, "_settings", None)
+        stored_settings = gui_manager.settings._settings
         if not bot_token or bot_token == TELEGRAM_TOKEN_MASK:
-            bot_token = str(getattr(stored_settings, "telegram_bot_token", "") or "").strip()
+            bot_token = str(stored_settings.telegram_bot_token or "").strip()
         if not chat_id:
-            chat_id = str(getattr(stored_settings, "telegram_chat_id", "") or "").strip()
+            chat_id = str(stored_settings.telegram_chat_id or "").strip()
 
     if not bot_token or not chat_id:
         return {"success": False, "message": "Bot token and chat ID are required"}
@@ -653,9 +669,6 @@ async def exit_manual_mode():
     return {"success": True}
 
 
-# ==================== Socket.IO Events ====================
-
-
 @sio.event
 async def connect(sid, environ):
     """Client connected"""
@@ -733,14 +746,12 @@ if web_dir.exists():
         app.mount("/static", StaticFiles(directory=static_dir), name="static")
 
 
-# Development server runner
 async def run_server(host: str = "0.0.0.0", port: int = 8080):
-    """Run the web server (used for development/testing)"""
+    """Run the dashboard until the miner or a signal requests shutdown."""
     global _server_instance
-    import uvicorn
 
     config = uvicorn.Config(socket_app, host=host, port=port, log_level="info", access_log=False)
-    server = uvicorn.Server(config)
+    server = DashboardServer(config)
     _server_instance = server
     try:
         await server.serve()
@@ -749,13 +760,10 @@ async def run_server(host: str = "0.0.0.0", port: int = 8080):
 
 
 async def shutdown_server():
-    """Gracefully shutdown the web server"""
-    if _server_instance:
-        logger.info("Setting server.should_exit = True")
-        _server_instance.should_exit = True
-        # Give the server a moment to process the shutdown signal
-        # The uvicorn server checks should_exit periodically
-        await asyncio.sleep(0.1)
+    """Request dashboard shutdown. The caller awaits the server task."""
+    if _server_instance is not None:
+        logger.info("Requesting web server exit")
+        _server_instance.request_exit()
 
 
 if __name__ == "__main__":

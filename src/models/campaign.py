@@ -1,14 +1,14 @@
 from __future__ import annotations
 
 import logging
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from functools import cached_property
 from itertools import chain
 from typing import TYPE_CHECKING
 
 from dateutil.parser import isoparse
 
-from src.config.constants import State
+from src.config.constants import MINING_LOOKAHEAD, State
 from src.config.reward_priority import RewardPriority
 from src.models.channel import Channel
 from src.models.drop import TimedDrop
@@ -116,12 +116,23 @@ class DropsCampaign:
 
     @property
     def time_triggers(self) -> set[datetime]:
-        return set(
-            chain(
-                (self.starts_at, self.ends_at),
-                *((d.starts_at, d.ends_at) for d in self.timed_drops.values()),
-            )
-        )
+        """Known watch windows, independent of preferences that may change later."""
+        triggers: set[datetime] = set()
+        if self.expired:
+            return triggers
+        now = datetime.now(UTC)
+        for drop in self.watch_drops:
+            start = max(self.starts_at, drop.starts_at)
+            if drop._uncredited_until is not None:
+                start = max(start, drop._uncredited_until)
+            end = min(self.ends_at, drop.ends_at)
+            if drop.is_claimed or end <= max(now, start):
+                continue
+            triggers.update((start, end))
+            if start >= now + MINING_LOOKAHEAD:
+                # can_earn_within uses a strict start < horizon comparison.
+                triggers.add(start - MINING_LOOKAHEAD + timedelta.resolution)
+        return triggers
 
     @property
     def active(self) -> bool:
@@ -144,7 +155,7 @@ class DropsCampaign:
         return (
             self.linked
             or self.has_badge_or_emote
-            or getattr(self._twitch.settings, "allow_unlinked_campaigns", False) is True
+            or self._twitch.settings.allow_unlinked_campaigns is True
         )
 
     @cached_property
@@ -226,17 +237,14 @@ class DropsCampaign:
     def _base_can_earn(
         self, channel: Channel | None = None, ignore_channel_status: bool = False
     ) -> bool:
+        # The channel first: most campaigns are for another game, and `active` reads the clock.
         return (
-            self.eligible  # account is eligible
-            and self.active  # campaign is active (and valid)
-            and (
+            (
                 channel is None
-                or (  # channel isn't specified,
-                    # or there's no ACL, or the channel is in the ACL
-                    (not self.allowed_channels or channel in self.allowed_channels)
-                    # and the channel plays the campaign's game, or is a live
+                or (
+                    # the channel plays the campaign's game, or is a live
                     # participant in a special-category campaign with an ACL
-                    and (
+                    (
                         ignore_channel_status
                         or channel.game is not None
                         and channel.game == self.game
@@ -246,8 +254,12 @@ class DropsCampaign:
                             and bool(self.allowed_channels)
                         )
                     )
+                    # and there's no ACL, or the channel is in the ACL
+                    and (not self.allowed_channels or channel in self.allowed_channels)
                 )
             )
+            and self.eligible  # account is eligible
+            and self.active  # campaign is active (and valid)
         )
 
     def get_drop(self, drop_id: str) -> TimedDrop | None:
@@ -270,9 +282,10 @@ class DropsCampaign:
         )
 
     def can_earn(self, channel: Channel | None = None, ignore_channel_status: bool = False) -> bool:
-        # True if any of the containing drops can be earned
+        # True if any of the containing drops can be earned, or a claim is about to open one:
+        # leaving in those seconds would end Manual Mode and switch game.
         return self._base_can_earn(channel, ignore_channel_status) and any(
-            drop._base_can_earn() for drop in self.drops
+            drop._base_can_earn() or drop.claim_unlocks_next for drop in self.drops
         )
 
     def can_earn_within(self, stamp: datetime) -> bool:
@@ -283,7 +296,9 @@ class DropsCampaign:
             and self._valid
             and self.ends_at > datetime.now(UTC)
             and self.starts_at < stamp
-            and any(drop._can_earn_within(stamp) for drop in self.drops)
+            and any(
+                drop._can_earn_within(stamp) or drop.claim_unlocks_next for drop in self.drops
+            )
         )
 
     def bump_minutes(self, channel: Channel) -> None:

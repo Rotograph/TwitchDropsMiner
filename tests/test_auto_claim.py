@@ -12,7 +12,7 @@ from fastapi import HTTPException
 
 from src.api.gql_client import GQLClient
 from src.api.http_client import HTTPClient
-from src.config import GQL_OPERATIONS, ClientType, State
+from src.config import GQL_OPERATIONS, MAX_EXTRA_MINUTES, ClientType, State
 from src.config.settings import AutoClaimPolicy, Settings
 from src.core.client import Twitch
 from src.exceptions import RequestInvalid
@@ -172,9 +172,9 @@ async def test_websocket_holds_claim_and_keeps_independent_rewards_mineable():
     twitch.settings.mining_benefits = {"DIRECT_ENTITLEMENT": True}
     twitch._drops = campaign.timed_drops
     twitch.gql_request = AsyncMock(return_value=CLAIM_RESPONSE)
-    twitch.watching_channel.get_with_default.return_value = SimpleNamespace(id=9)
+    twitch.watching_channel.get_with_default.return_value = SimpleNamespace(id=9, game=campaign.game)
     broadcaster = AsyncMock()
-    twitch.gui.inv = InventoryManager(broadcaster, MagicMock())
+    twitch.gui.inv = InventoryManager(broadcaster)
     await twitch.gui.inv.add_campaign(campaign)
     drop = twitch._drops["source"]
     drop.real_current_minutes = 29
@@ -235,6 +235,7 @@ def twitch_client(tmp_path, settings_path, monkeypatch):
     twitch.settings.auto_claim = AutoClaimPolicy.merge({"enabled": False})
     twitch.gui = MagicMock()
     twitch.gui.inv.add_campaign = AsyncMock()
+    twitch.gui.inv.finalize_batch = AsyncMock()
     twitch.gui.broadcast_wanted_items_now = AsyncMock()
     return twitch
 
@@ -290,6 +291,38 @@ async def test_inventory_refresh_keeps_new_claim_event_and_reconciles_manual_cla
     assert not twitch._drops["source"].claim_held
     assert not twitch._drops["dependent"].waiting_for_claim
     assert twitch._drops["dependent"].can_earn()
+    if twitch._mnt_task is not None:
+        await twitch._mnt_task
+
+
+@pytest.mark.asyncio
+async def test_reload_keeps_an_uncredited_cutoff_until_twitch_credits_minutes(twitch_client):
+    twitch = twitch_client
+    twitch._inventory_service.fetch_reward_campaigns = AsyncMock(return_value=[])
+    twitch._maintenance_service.run_maintenance_task = AsyncMock()
+    minutes = [10]
+
+    async def request(operation):
+        if operation is GQL_OPERATIONS["Inventory"]:
+            drop = {**_drop("source", "Reward", 30), "self": {
+                "dropInstanceID": None, "isClaimed": False, "currentMinutesWatched": minutes[0],
+            }}
+            return {"data": {"currentUser": {"inventory": {
+                "dropCampaignsInProgress": [_campaign_payload([drop])], "gameEventDrops": [],
+            }}}}
+        return {"data": {"currentUser": {"dropCampaigns": []}}}
+
+    twitch.gql_request = AsyncMock(side_effect=request)
+    await twitch.fetch_inventory()
+    for _ in range(2):  # Twitch credited nothing in two cutoffs
+        assert twitch._drops["source"].can_earn()
+        twitch._drops["source"].extra_current_minutes = MAX_EXTRA_MINUTES - 1
+        assert twitch._drops["source"]._bump_minutes(None)
+        await twitch.fetch_inventory()
+    assert not twitch._drops["source"].can_earn()
+    minutes[0] = 11
+    await twitch.fetch_inventory()
+    assert twitch._drops["source"].can_earn()
     if twitch._mnt_task is not None:
         await twitch._mnt_task
 

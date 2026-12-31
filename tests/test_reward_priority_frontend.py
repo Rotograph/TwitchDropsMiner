@@ -349,6 +349,10 @@ let availableGames=new Set(),selectedInventoryGames=[];const bodies=[];
 async function fetch(url,options){bodies.push(JSON.parse(options.body));return {ok:true,json:async()=>({success:true,settings:{mining_benefits:{BADGE:true}}})};}
 (async()=>{
 await saveSettings();
+assert.equal(bodies.length,0);  // a save before settings load would store defaults
+updateSettingsUI({games_to_watch:[]},true);
+await saveSettings();
+assert.equal(bodies.length,1);
 assert.equal('mining_benefits' in bodies[0],false);
 updateSettingsUI({mining_benefits:{BADGE:true,EMOTE:true}},true);
 state.settings.mining_benefits={BADGE:false,EMOTE:true};
@@ -360,3 +364,11 @@ updateSettingsUI({mining_benefits:{BADGE:true,EMOTE:false}},true);
 assert.deepEqual(state.settings.mining_benefits,{BADGE:true,EMOTE:false});
 })().catch(e=>{console.error(e);process.exit(1)});
 """)
+
+
+def test_reward_order_change_before_settings_load_sends_nothing():
+    run_javascript(REWARD_FUNCTIONS, REWARD_DOM + r"""
+(async()=>{state.settings={};ok(rewardTypes);
+await saveRewardPriority([...rewardTypes]);
+assert.deepEqual(calls,[],'the page default would replace the stored order');
+})().catch(error=>{console.error(error);process.exit(1)});""")

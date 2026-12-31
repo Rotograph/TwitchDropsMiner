@@ -42,8 +42,12 @@ class _AuthState:
         self.device_id: str
         self.session_id: str
         self.access_token: str
-        self.client_version: str
         self.browser_active = False
+
+    @property
+    def logged_in(self) -> bool:
+        """Whether a validated Twitch identity is active (False while waiting for login)."""
+        return self._logged_in.is_set()
 
     def _hasattrs(self, *attrs: str) -> bool:
         """Check if all specified attributes exist."""
@@ -62,7 +66,6 @@ class _AuthState:
             "device_id",
             "session_id",
             "access_token",
-            "client_version",
         )
         self._logged_in.clear()
         self.browser_active = False
@@ -140,8 +143,6 @@ class _AuthState:
             headers["User-Agent"] = user_agent
         if hasattr(self, "session_id"):
             headers["Client-Session-Id"] = self.session_id
-        # if hasattr(self, "client_version"):
-        # headers["Client-Version"] = self.client_version
         if hasattr(self, "device_id"):
             headers["X-Device-Id"] = self.device_id
         if gql:
@@ -204,7 +205,3 @@ class _AuthState:
         jar.save(COOKIES_PATH)
         self._twitch.gui.login.update(_.t["login"]["status"]["logged_in"], user_id)
         self._logged_in.set()
-
-    def invalidate(self):
-        """Invalidate the current access token."""
-        self._delattrs("access_token")

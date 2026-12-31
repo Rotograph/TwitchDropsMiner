@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 from collections import deque
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -9,26 +10,29 @@ from typing import TYPE_CHECKING
 
 from dateutil.parser import isoparse
 
-from src.config.constants import MAX_EXTRA_MINUTES
+from src.config.constants import MAX_EXTRA_MINUTES, UNCREDITED_RETRY
 from src.exceptions import ExitRequest, LoginException, RequestException, RequestInvalid
+from src.models.benefit import Benefit
 from src.models.campaign import DropsCampaign
+from src.models.channel import Channel
 from src.models.drop import TimedDrop
 
 
 if TYPE_CHECKING:
     from src.config.constants import JsonType
     from src.core.client import Twitch
-    from src.models.channel import Channel
 
 logger = logging.getLogger("TwitchDrops")
 
-# A hold on a group Twitch never credits ends after this, so it never locks the group out
-# (Twitch's goals are daily).
-UNCREDITED_RETRY = timedelta(hours=6)
 # Signature of a group with no reading yet, so the same comparison works for it.
 NO_READING: tuple[object, ...] = (None, None, None, None)
 # GraphQL Int fields (watch goals and grant counts) are signed 32-bit values.
 MAX_GQL_INT = 2**31 - 1
+# A channel written as /login, not a path, link, fraction or closing tag.
+NAMED_CHANNEL = re.compile(r"(?<![\w/.%)+<-])/(?!\d+\b)([A-Za-z0-9_]{3,25})(?![\w/-]|\.\w)")
+
+# Anything else that looks like a channel: a name NAMED_CHANNEL rejects, @login or a Twitch link.
+UNREAD_CHANNEL = re.compile(r"(?<![\w/.%)+<-])[/@]\w|twitch\.tv/", re.IGNORECASE)
 
 
 def _reward_timestamp(value: object, *, assume_utc: bool = False) -> datetime | None:
@@ -166,9 +170,11 @@ class RewardDrop(TimedDrop):
 
 
 class RewardCampaign(DropsCampaign):
-    """A sitewide Open Reward Campaign mapped onto one drop (see from_reward_campaign)."""
+    """An Open Reward Campaign mapped onto one drop (see from_reward_campaign)."""
 
     drop_type = RewardDrop
+    # A game-specific campaign needs its named channel or a drops-enabled one.
+    sitewide: bool = True
     # Times the goal was earned (Twitch reports no total); shown in Inventory.
     reward_grants: int = 0
     # End of the current window, so a tick can tell a stale at-goal reading from a grant.
@@ -232,6 +238,14 @@ class RewardCampaign(DropsCampaign):
         return count if count <= intervals + bool(remainder) else None
 
     @staticmethod
+    def reward_image(reward: JsonType, campaign: JsonType) -> str | None:
+        """Prefer the reward thumbnail, then its banner, then the campaign image."""
+        for image in (reward.get("thumbnailImage"), reward.get("bannerImage"), campaign.get("image")):
+            if isinstance(image, dict) and (url := Benefit.public_image_url(image.get("image1xURL"))):
+                return url
+        return None
+
+    @staticmethod
     def _valid_lists(group: JsonType) -> bool:
         """Whether the group has what Game and the drop build read from it.
 
@@ -271,6 +285,33 @@ class RewardCampaign(DropsCampaign):
                 return False
         return True
 
+    @staticmethod
+    def named_channels(summary: object) -> list[str]:
+        """Return the lower-case logins a campaign summary names as /login, without duplicates."""
+        if not isinstance(summary, str):
+            return []
+        return list(dict.fromkeys(login.lower() for login in NAMED_CHANNEL.findall(summary)))
+
+    @classmethod
+    def watch_groups(cls, data: JsonType) -> list[JsonType]:
+        """Return the groups that can be earned by watching.
+
+        Subscription goals cannot, so groups that need one are skipped. One malformed group
+        is skipped instead of dropping the whole campaign.
+        """
+        groups = data.get("rewardGroups")
+        return [
+            g
+            for g in (groups if isinstance(groups, list) else ())
+            if isinstance(g, dict)
+            and isinstance(g.get("id"), str) and g["id"].strip()
+            and isinstance(req := g.get("unlockRequirements"), dict)
+            and type(req.get("minuteWatchedGoal")) is int
+            and 0 < req["minuteWatchedGoal"] <= MAX_GQL_INT
+            and (req.get("subsGoal") is None or (type(req["subsGoal"]) is int and req["subsGoal"] == 0))
+            and cls._valid_lists(g)
+        ]
+
     @classmethod
     def from_reward_campaign(
         cls,
@@ -282,9 +323,14 @@ class RewardCampaign(DropsCampaign):
         campaign_ids: dict[str, str] | None = None,
         badge_rewards: set[str] | None = None,
         ledger: RewardLedger | None = None,
+        channels: dict[str, JsonType] | None = None,
     ) -> RewardCampaign | None:
-        """Build a campaign from a sitewide Open Reward Campaign's current watch group."""
-        if data.get("isSitewide") is not True:
+        """Build a campaign from an Open Reward Campaign's current watch group.
+
+        channels maps the logins of named channels to their Twitch users.
+        """
+        sitewide = data.get("isSitewide")
+        if not isinstance(sitewide, bool):
             return None
         if not isinstance(data.get("rewardGroups"), list) or not all(
             isinstance(data.get(key), str) and data[key].strip() for key in ("id", "name", "status")
@@ -298,19 +344,7 @@ class RewardCampaign(DropsCampaign):
             or ends_at > datetime.max.replace(tzinfo=UTC) - timedelta(days=1)
         ):
             raise ValueError("Invalid reward campaign dates")
-        # Subscription goals cannot be earned by watching, so groups that need one are skipped.
-        # One malformed group is skipped instead of dropping the whole campaign.
-        watch = [
-            g
-            for g in data["rewardGroups"]
-            if isinstance(g, dict)
-            and isinstance(g.get("id"), str) and g["id"].strip()
-            and isinstance(req := g.get("unlockRequirements"), dict)
-            and type(req.get("minuteWatchedGoal")) is int
-            and 0 < req["minuteWatchedGoal"] <= MAX_GQL_INT
-            and (req.get("subsGoal") is None or (type(req["subsGoal"]) is int and req["subsGoal"] == 0))
-            and cls._valid_lists(g)
-        ]
+        watch = cls.watch_groups(data)
         windows = windows or {}
         ledger = ledger if ledger is not None else RewardLedger()
         states = {
@@ -345,6 +379,23 @@ class RewardCampaign(DropsCampaign):
 
         if not usable:
             return None
+        allowed: list[Channel] = []
+        if not sitewide:
+            summary = data.get("summary")
+            names = cls.named_channels(summary)
+            allowed = [
+                Channel(
+                    twitch, id=user["id"], login=user["login"], display_name=user.get("displayName"),
+                    acl_based=True, verify_drops=True,
+                )
+                for login in names if (user := (channels or {}).get(login)) is not None
+            ]
+            if not allowed and (
+                names or not isinstance(summary, str) or UNREAD_CHANNEL.search(summary)
+            ):
+                # Only that channel counts, so never fall back to every channel of the game.
+                logger.info("Skipping an Open Reward Campaign whose channel is unknown")
+                return None
         group, state = min(usable, key=rank)
         # The claim ID uses the in-progress campaign's ID. GTAVI's equals the event's, so this
         # is defensive; before a group starts only the event's ID is known.
@@ -381,9 +432,7 @@ class RewardCampaign(DropsCampaign):
                                     "distributionType": (
                                         "BADGE" if reward["id"] in (badge_rewards or ()) else None
                                     ),
-                                    "imageAssetURL": (reward.get("thumbnailImage") or {}).get(
-                                        "image1xURL"
-                                    ),
+                                    "imageAssetURL": cls.reward_image(reward, data),
                                 }
                             }
                             for reward in group["rewards"]
@@ -404,6 +453,8 @@ class RewardCampaign(DropsCampaign):
             },
             {},
         )
+        campaign.sitewide = sitewide
+        campaign.allowed_channels = allowed
         # Watchable siblings can already have grants before they become the selected lane.
         # Seed each first observation without announcing it or replacing an earlier baseline.
         counts = {}
@@ -427,8 +478,8 @@ class RewardCampaign(DropsCampaign):
 
     @property
     def skips_drops_flag(self) -> bool:
-        """Reward progress does not need the channel's drops-enabled flag."""
-        return True
+        """Only a game-specific campaign for any streamer needs the channel's drops-enabled flag."""
+        return self.sitewide or bool(self.allowed_channels) or super().skips_drops_flag
 
     def _base_can_earn(self, channel: Channel | None = None, ignore_channel_status: bool = False) -> bool:
         return (

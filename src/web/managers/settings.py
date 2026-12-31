@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import copy
 import logging
 from collections.abc import Callable
@@ -23,6 +22,7 @@ from src.i18n.translator import _
 from src.models.game import Game
 from src.services.discord_service import DiscordNotifier
 from src.utils import PASSWORD_MASK, DropIgnorePolicy, mask_url_password
+from src.web.managers.broadcaster import track_task
 
 
 logger = logging.getLogger("TwitchDrops")
@@ -210,6 +210,9 @@ class SettingsManager:
             for key in PointsSettings.KEYS
             if settings_data.get(key) is not None
         }
+        prefer_small = settings_data.get("prefer_small_streamers")
+        if prefer_small is not None and not isinstance(prefer_small, bool):
+            raise ValueError("invalid_prefer_small_streamers")
         language = settings_data.get("language")
         if language is not None and language not in _.get_languages():
             raise ValueError("invalid_language")
@@ -218,6 +221,9 @@ class SettingsManager:
             drop_name_blacklist = DropIgnorePolicy.normalize_keywords(
                 drop_name_blacklist
             )
+        excluded_games = settings_data.get("excluded_games")
+        if excluded_games is not None:
+            excluded_games = DropIgnorePolicy.normalize_keywords(excluded_games)
 
         snapshot = {
             key: copy.deepcopy(value)
@@ -270,12 +276,19 @@ class SettingsManager:
         # a full tracked channel list has no room for the second slot until CHANNELS_FETCH reserves it
         should_trigger_update |= slots_before == 1 and getattr(self._settings, "watch_slots", 1) == 2
         should_trigger_update |= self.check_and_update_setting(
+            "excluded_games", excluded_games, True
+        )
+        should_trigger_update |= self.check_and_update_setting(
             "dark_mode", settings_data.get("dark_mode")
         )
         follows_changed = self.check_and_update_setting(
             "prefer_followed_channels", prefer_followed, True
         )
         should_trigger_update |= follows_changed
+        small_changed = self.check_and_update_setting(
+            "prefer_small_streamers", prefer_small, True
+        )
+        should_trigger_update |= small_changed
         should_trigger_update |= self.check_and_update_setting(
             "language", language, False, self._set_language
         )
@@ -323,7 +336,7 @@ class SettingsManager:
 
         if override_changed and isinstance(requested_allow_unlinked, bool):
             self._settings.allow_unlinked_campaigns = requested_allow_unlinked
-        if override_changed or follows_changed:
+        if override_changed or follows_changed or small_changed:
             self._settings.mining_opt_ins_revision = getattr(
                 self._settings, "mining_opt_ins_revision", 0
             ) + 1
@@ -364,7 +377,7 @@ class SettingsManager:
         if requested_reward_priority is not None and requested_reward_priority != previous_reward_priority:
             should_trigger_update = True
         response_settings = self.get_settings(legacy_show_not_linked)
-        asyncio.create_task(self._broadcaster.emit("settings_updated", response_settings))
+        track_task(self._broadcaster.emit("settings_updated", response_settings))
 
         if should_trigger_update and self._on_change:
             self._on_change()
@@ -402,7 +415,7 @@ class SettingsManager:
     def _set_language(self, language: str):
         _.set_language(language)
         # Notify clients that translations need to be reloaded
-        asyncio.create_task(self._broadcaster.emit("language_changed", {"language": language}))
+        track_task(self._broadcaster.emit("language_changed", {"language": language}))
 
     def set_games(self, games: set[Game]):
         """Update the list of available games for settings panel.
@@ -413,4 +426,4 @@ class SettingsManager:
         # Store and broadcast available games for settings panel
         game_names = sorted([g.name for g in games])
         self._available_games = game_names
-        asyncio.create_task(self._broadcaster.emit("games_available", {"games": game_names}))
+        track_task(self._broadcaster.emit("games_available", {"games": game_names}))

@@ -21,6 +21,7 @@ from src.utils import (
     format_traceback,
     json_minify,
     mask_url_password,
+    request_proxy,
     task_wrapper,
 )
 
@@ -28,12 +29,17 @@ from src.utils import (
 if TYPE_CHECKING:
     from src.config import JsonType, WebsocketTopic
     from src.core.client import Twitch
-    from src.web.gui_manager import WebsocketStatus
+    from src.web.managers.status import WebsocketStatusManager
 
 
 WSMsgType = aiohttp.WSMsgType
 logger = logging.getLogger("TwitchDrops")
 ws_logger = logging.getLogger("TwitchDrops.websocket")
+
+# Seconds without a message that end a batch of messages
+SILENCE = 0.5
+# Longest wait in seconds: the loop's clock can stand still while the machine is suspended
+MAX_IDLE = 30
 
 
 class Websocket:
@@ -52,11 +58,8 @@ class Websocket:
             pool: WebsocketPool instance that owns this websocket
             index: Numeric index for logging and identification
         """
-        from src.websocket.pool import WebsocketPool
-
-        self._pool: WebsocketPool = pool
         self._twitch: Twitch = pool._twitch
-        self._ws_gui: WebsocketStatus = self._twitch.gui.websockets
+        self._ws_gui: WebsocketStatusManager | None = self._twitch.gui.websockets
         self._state_lock = asyncio.Lock()
         # websocket index
         self._idx: int = index
@@ -67,6 +70,8 @@ class Websocket:
         self._reconnect_requested = asyncio.Event()
         # set when the topics changed
         self._topics_changed = asyncio.Event()
+        # ends the current wait for a message
+        self._recv_timeout: asyncio.Timeout | None = None
         # ping timestamps
         self._next_ping: float = time()
         self._max_pong: float = self._next_ping + PING_TIMEOUT.total_seconds()
@@ -96,15 +101,23 @@ class Websocket:
             status: New status message, or None to keep current
             refresh_topics: If True, update the topic count in the GUI
         """
-        self._twitch.gui.websockets.update(
-            self._idx, status=status, topics=(len(self.topics) if refresh_topics else None)
-        )
+        if self._ws_gui is not None:
+            self._ws_gui.update(
+                self._idx, status=status, topics=(len(self.topics) if refresh_topics else None)
+            )
+
+    def retire(self) -> None:
+        """Release the status slot before another socket can be assigned this index."""
+        if self._ws_gui is not None:
+            self._ws_gui.remove(self._idx, _.t["gui"]["websocket"]["disconnected"])
+            self._ws_gui = None
 
     def request_reconnect(self):
         """Request a websocket reconnection."""
         # reset our ping interval, so we send a PING after reconnect right away
-        self._next_ping = time()
+        self._next_ping = 0
         self._reconnect_requested.set()
+        self._shorten_wait()
 
     async def start(self):
         """Start the websocket connection and wait until connected."""
@@ -124,6 +137,8 @@ class Websocket:
         Args:
             remove: If True, clear topics and remove from GUI
         """
+        if remove:
+            self.retire()
         async with self._state_lock:
             self._closed.set()
             ws = self._ws.get_with_default(None)
@@ -141,8 +156,6 @@ class Websocket:
             if remove:
                 self.topics.clear()
                 self._topics_changed.set()
-                # TODO: WebsocketStatusManager doesn't have a remove() method yet
-                # self._twitch.gui.websockets.remove(self._idx)
 
     def stop_nowait(self, *, remove: bool = False):
         """
@@ -151,6 +164,8 @@ class Websocket:
         Args:
             remove: If True, clear topics and remove from GUI
         """
+        if remove:
+            self.retire()
         asyncio.create_task(self.stop(remove=remove))
 
     async def _backoff_connect(self, ws_url: str, **kwargs):
@@ -164,16 +179,20 @@ class Websocket:
         Yields:
             Connected websocket instances
         """
-        session = await self._twitch.get_session()
         backoff = ExponentialBackoff(**kwargs)
-        proxy = self._twitch.settings.proxy or None
-        ws_logger.info(
-            f"Websocket[{self._idx}] connecting with "
-            f"{'no' if proxy is None else mask_url_password(proxy)} proxy"
-        )
+        logged_proxy: object = object()
         for delay in backoff:
+            # Read both per attempt so a reconnect follows a changed proxy setting.
+            proxy = self._twitch.settings.proxy or None
+            if proxy != logged_proxy:
+                logged_proxy = proxy
+                ws_logger.info(
+                    f"Websocket[{self._idx}] connecting with "
+                    f"{'no' if proxy is None else mask_url_password(proxy)} proxy"
+                )
             try:
-                async with session.ws_connect(ws_url, proxy=proxy) as websocket:
+                session = await self._twitch.get_session()
+                async with session.ws_connect(ws_url, proxy=request_proxy(proxy)) as websocket:
                     yield websocket
                     backoff.reset()
             except (TimeoutError, aiohttp.ClientResponseError, aiohttp.ClientConnectionError):
@@ -211,8 +230,9 @@ class Websocket:
             try:
                 try:
                     while not self._reconnect_requested.is_set():
-                        await self._handle_ping()
-                        await self._handle_topics()
+                        if not self._closed.is_set():
+                            await self._handle_ping()
+                            await self._handle_topics()
                         await self._handle_recv()
                 finally:
                     self._ws.clear()
@@ -260,14 +280,13 @@ class Websocket:
             # nothing to do
             return
         self._topics_changed.clear()
-        self.set_status(refresh_topics=True)
         auth_state = await self._twitch.get_auth()
         current: set[WebsocketTopic] = set(self.topics.values())
         # handle removed topics
         removed = self._submitted.difference(current)
         if removed:
             topics_list = list(map(str, removed))
-            ws_logger.debug(f"Websocket[{self._idx}]: Removing topics: {', '.join(topics_list)}")
+            ws_logger.debug("Websocket[%s]: Removing topics: %s", self._idx, ", ".join(topics_list))
             for topics in chunk(topics_list, 10):
                 await self.send(
                     {
@@ -283,7 +302,7 @@ class Websocket:
         added = current.difference(self._submitted)
         if added:
             topics_list = list(map(str, added))
-            ws_logger.debug(f"Websocket[{self._idx}]: Adding topics: {', '.join(topics_list)}")
+            ws_logger.debug("Websocket[%s]: Adding topics: %s", self._idx, ", ".join(topics_list))
             for topics in chunk(topics_list, 10):
                 await self.send(
                     {
@@ -296,45 +315,57 @@ class Websocket:
                 )
             self._submitted.update(added)
 
-    async def _gather_recv(self, messages: list[JsonType], timeout: float = 0.5):
+    def _shorten_wait(self):
+        """Let the handler act within SILENCE seconds, together with other changes until then."""
+        timeout = self._recv_timeout
+        if timeout is not None and not timeout.expired():
+            when = asyncio.get_running_loop().time() + SILENCE
+            timeout.reschedule(min(when, timeout.when() or when))
+
+    def _wait_time(self) -> float:
+        """Return how many seconds the handler may wait for a message."""
+        if self._topics_changed.is_set():
+            return SILENCE
+        return min(max(0, min(self._next_ping, self._max_pong) - time()), MAX_IDLE)
+
+    async def _gather_recv(self, messages: list[JsonType], timeout: float = SILENCE):
         """
-        Gather incoming messages over the timeout specified.
+        Wait for a message, then gather more until SILENCE seconds pass without one.
 
         Args:
             messages: List to append received messages to (modified in-place)
-            timeout: How long to gather messages for in seconds
+            timeout: How long to wait for the first message in seconds
 
         Raises:
+            TimeoutError: When no further message arrived in time
             WebsocketClosed: When the websocket connection closes
         """
         ws = self._ws.get_with_default(None)
         assert ws is not None
         while True:
-            raw_message: aiohttp.WSMessage = await ws.receive(timeout=timeout)
-            ws_logger.debug(f"Websocket[{self._idx}] received: {raw_message}")
+            # aiohttp keeps a message that arrives as this expires for the next receive()
+            async with asyncio.timeout(timeout) as self._recv_timeout:
+                raw_message: aiohttp.WSMessage = await ws.receive()
+            timeout = SILENCE
+            ws_logger.debug("Websocket[%s] received: %s", self._idx, raw_message)
             if raw_message.type is WSMsgType.TEXT:
                 try:
                     message: JsonType = json.loads(raw_message.data)
                 except ValueError:
-                    if (diagnostics := getattr(self._twitch, "diagnostics", None)) is not None:
-                        diagnostics.record("twitch_websocket", outcome="decode")
+                    self._twitch.diagnostics.record("twitch_websocket", outcome="decode")
                     raise
-                if (diagnostics := getattr(self._twitch, "diagnostics", None)) is not None:
-                    diagnostics.record("twitch_websocket", message)
+                self._twitch.diagnostics.record("twitch_websocket", message)
                 messages.append(message)
             elif raw_message.type is WSMsgType.CLOSE:
-                if (diagnostics := getattr(self._twitch, "diagnostics", None)) is not None:
-                    diagnostics.record("twitch_websocket", outcome="connection")
+                self._twitch.diagnostics.record("twitch_websocket", outcome="connection")
                 raise WebsocketClosed(received=True, raw_message=raw_message.data)
             elif raw_message.type is WSMsgType.CLOSED:
-                if (diagnostics := getattr(self._twitch, "diagnostics", None)) is not None:
-                    diagnostics.record("twitch_websocket", outcome="connection")
+                self._twitch.diagnostics.record("twitch_websocket", outcome="connection")
                 raise WebsocketClosed(received=False, raw_message=raw_message.data)
             elif raw_message.type is WSMsgType.CLOSING:
                 pass  # skip these
             elif raw_message.type is WSMsgType.ERROR:
-                if (diagnostics := getattr(self._twitch, "diagnostics", None)) is not None:
-                    diagnostics.record("twitch_websocket", outcome="connection")
+                self._twitch.diagnostics.record("twitch_websocket", outcome="connection")
                 ws_logger.error(
                     f"Websocket[{self._idx}] error: {format_traceback(raw_message.data)}"
                 )
@@ -359,10 +390,12 @@ class Websocket:
 
     async def _handle_recv(self):
         """Handle receiving and processing messages from the websocket."""
-        # listen over 0.5s for incoming messages
         messages: list[JsonType] = []
-        with suppress(TimeoutError):
-            await self._gather_recv(messages, timeout=0.5)
+        try:
+            with suppress(TimeoutError):
+                await self._gather_recv(messages, self._wait_time())
+        finally:
+            self._recv_timeout = None
         # process them
         for message in messages:
             msg_type = message["type"]
@@ -395,6 +428,8 @@ class Websocket:
             changed = True
         if changed:
             self._topics_changed.set()
+            self._shorten_wait()
+            self.set_status(refresh_topics=True)
 
     def remove_topics(self, topics_set: set[str]):
         """
@@ -411,6 +446,8 @@ class Websocket:
         for topic in existing:
             del self.topics[topic]
         self._topics_changed.set()
+        self._shorten_wait()
+        self.set_status(refresh_topics=True)
 
     async def send(self, message: JsonType):
         """

@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
-import asyncio
 from typing import TYPE_CHECKING
+
+from src.web.managers.broadcaster import track_task
 
 
 if TYPE_CHECKING:
     from src.models import TimedDrop
+    from src.models.channel import Channel
     from src.web.managers.broadcaster import WebSocketBroadcaster
 
 
@@ -33,7 +35,7 @@ class CampaignProgressManager:
         self._current_drop = drop
         self._remaining_seconds = remaining_seconds
         if drop:
-            asyncio.create_task(
+            track_task(
                 self._broadcaster.emit(
                     "drop_progress",
                     {
@@ -50,10 +52,19 @@ class CampaignProgressManager:
                 )
             )
 
+    def finish_drop(self, drop: TimedDrop) -> bool:
+        """Clear a finished drop, returning whether the watch can restart without hiding another."""
+        current = self._current_drop
+        if current is not None:
+            if current.campaign.id != drop.campaign.id or current.id != drop.id:
+                return False
+            self.stop_timer()
+        return True
+
     def stop_timer(self):
         """Stop the progress timer and clear the current drop."""
         self._current_drop = None
-        asyncio.create_task(self._broadcaster.emit("drop_progress_stop", {}))
+        track_task(self._broadcaster.emit("drop_progress_stop", {}))
 
     def minute_almost_done(self) -> bool:
         """Check if the current progress minute is almost complete.
@@ -83,4 +94,23 @@ class CampaignProgressManager:
             "required_minutes": drop.required_minutes,
             "progress": drop.progress,
             "remaining_seconds": self._remaining_seconds,
+        }
+
+    def get_mined_drop(self, channel: Channel | None) -> dict | None:
+        """Get the current drop with its channel, only while that watched channel can earn it.
+
+        The display can hold a claimed drop, the previous channel's drop, or the next drop
+        during discovery, until the next progress update.
+        """
+        drop = self.get_current_drop()
+        current = self._current_drop
+        if (
+            drop is None or current is None or channel is None or not current.can_earn(channel)
+            or not current.campaign.can_progress_on(channel)
+        ):
+            return None
+        return {
+            **drop, "channel": channel.name,
+            "current_minutes": min(drop["current_minutes"], drop["required_minutes"]),
+            "remaining_seconds": max(drop["remaining_seconds"], 0),
         }

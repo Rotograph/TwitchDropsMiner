@@ -24,6 +24,30 @@ simultaneous viewing can disrupt progress.
 Use Left/Right arrows, Home or End to switch Settings sub-tabs, or the History views, from the tab bar.
 If your saved language is unavailable after an update, TDM starts in English.
 
+## Show mining progress on another dashboard
+
+`GET /api/status` returns the miner's status as JSON for dashboard widgets and scripts.
+`current_drop` holds the drop being mined on the watched channel, or `null` when nothing is
+being mined. It can also be `null` for about a minute after a channel switch, a claim, a
+restarted stream or a campaign refresh, until the next progress update:
+
+```json
+"current_drop": {
+  "drop_id": "…", "drop_name": "Drop 1",
+  "campaign_id": "…", "campaign_name": "Winter Drops",
+  "game_name": "Example Game", "channel": "ExampleStreamer",
+  "current_minutes": 120, "required_minutes": 240,
+  "progress": 0.5, "remaining_seconds": 7200
+}
+```
+
+`progress` runs from 0 to 1. The minutes are the ones TDM displays, which can include
+estimated minutes that Twitch has not confirmed yet. `remaining_seconds` is the value of the
+last progress update, not a running countdown. Reading the status does not need the
+`X-TDM-Request` header. With [password protection](dashboard-access.md) it needs a
+dashboard session, and the address the widget uses must be an
+[allowed host name](dashboard-access.md#allowed-host-names).
+
 ## Connection and refresh settings
 
 In **Settings → General**, **Connection Quality** accepts whole numbers from 1 to 6
@@ -35,6 +59,11 @@ uses the defaults of 1 and 30 minutes for values of the wrong type.
 The new refresh interval applies when the next inventory refresh starts its timer.
 Use **Reload Campaigns** to start a new refresh cycle.
 
+Between inventory reads, TDM recalculates the game list when a known campaign or
+drop enters the one-hour lookahead, starts, or ends. This can trigger channel
+searches and normal auto-claim checks without resetting the refresh timer.
+New campaigns missing from the last inventory still need a refresh.
+
 ## Choose games and priorities
 
 In **Settings → Games → Mining list**, put the games you most want first. Drag a game to
@@ -42,9 +71,12 @@ reorder it, or enter a whole-number priority. **1** is highest. Numbers beyond t
 list's bounds move the game to the nearest end; blank or fractional values leave its
 position unchanged.
 
-Search for a game and press **Enter** or select **Add Game**. An exact name or unique
-partial match selects an available game. If several names match, use a more specific
-search. You can also confirm adding a manually entered name. Select **Reload Campaigns**
+Search for a game and press **Enter** or select **Add Game**. An exact name or a
+unique fragment selects the matching game. If the only match extends your title
+after a space, colon or dash, choose the typed name or the longer one. For example,
+you can add **Path of Exile** even if only **Path of Exile 2** is available.
+If several names match, use a more specific search. You can also confirm adding
+a manually entered name. Select **Reload Campaigns**
 beside **Add Game** after adding games to refresh the miner's selection.
 
 **Select All** keeps your existing priority order and manual entries, then adds missing
@@ -69,6 +101,12 @@ of favorites. With an empty list, disabling this option allows all eligible game
 Fallback games with campaigns ending soonest are preferred. Account linking, reward
 types, ignored names, mining hours and other eligibility rules still apply. Manual
 channel selection retains its existing behavior.
+
+To mine everything except a few games, turn **Priority list only** off and enter those
+games under **Settings → Games → Excluded games**, one full name per line. Matching
+ignores case, and the list is empty by default. TDM does not look for channels of an
+excluded game, so they do not appear in the channel list either, and Manual Mode ends on
+a channel whose game you exclude. A game that is also in your Mining list is still mined.
 
 ## Reward types
 
@@ -117,6 +155,17 @@ queue order and reward settings still take precedence. A manually chosen channel
 is protected from the follow tie-break while it stays selected. TDM checks up to
 100 live followed channels each time it reloads channels.
 
+### Prefer small streamers
+
+**Settings → Mining → Prefer small streamers** is available from v2.9.0 and is off
+by default. Normally TDM watches the live channel with the most viewers among
+channels of equal priority. When on, it picks the one with the fewest viewers among
+the channels it found (up to 20 per Twitch directory lookup, plus campaign
+allowlists) instead. Priorities, campaign allowlists, followed channels and a manually
+chosen channel still take precedence; offline channels are never preferred. The
+setting applies when TDM next ranks tracked channels for an automatic pick.
+Viewer counts alone do not interrupt the current stream.
+
 ### Special Events and IRL campaigns
 
 Include the campaign's category in **Mining list**. These campaigns can progress
@@ -143,10 +192,12 @@ column stacks its own cards, so opening a card only moves the cards below it. On
 phone-width screens game and campaign names can use two lines.
 
 For linked games not already selected, **Add to mining list** appends the game at
-the end of your saved priority list. Existing priorities and manual entries keep their
-order. The button disappears after the settings save succeeds; a failed save shows an
-error and leaves the list unchanged. Linking and adding a game do not bypass reward
-eligibility or guarantee progress. Use **Settings → Games** to reorder or remove selected games.
+the end of your saved priority list. With **Allow mining campaigns reported as Not
+Linked** enabled, unlinked cards offer the same action while keeping their **Not Linked**
+badge, filter status, and **Link account** shortcut. Existing priorities and manual entries
+keep their order. The button disappears after the settings save succeeds; a failed save
+shows an error and leaves the list unchanged. Adding a game does not change its reported
+link status or guarantee progress. Use **Settings → Games** to reorder or remove selected games.
 
 Inventory's **Active**, **Upcoming**, and **Expired** filters include campaigns with
 any selected status. **Account link → All / Linked / Not Linked** narrows those
@@ -202,7 +253,15 @@ linking.
 
 ## Choose when to claim drops
 
-Source builds with these controls automatically claim eligible drops by default.
+If Twitch reports full watch time but the ready-to-claim event is missing,
+TDM checks inventory again after one minute. If an automatic claim would unlock
+the next drop, TDM keeps the campaign eligible, with the reward priority of that
+next drop, while waiting for the event and while Twitch processes the claim. A time estimate does not trigger
+a claim. The reward still needs a claim ID from Twitch and any required account
+link. A stale inventory refresh does not repeat a confirmed regular claim during
+the same session.
+
+TDM claims eligible drops automatically by default. Since v2.8.0, you can change this:
 
 - **Settings → Mining → Automatically claim rewards** sets the global default.
 - Expand a campaign in **Inventory** and set **Game claim mode** for all of its
@@ -240,6 +299,9 @@ progress to an ignored reward while another reward advances.
 
 The **History** tab records successful claims made by the miner in
 `data/drop_history.json`. Claims that were already completed on Twitch are not backfilled.
+If Twitch omits a drop title or a reward name, History keeps the claim and any
+available names. TDM also reads older histories with these missing names and saves
+the correction with the next new claim.
 
 Filter by game name or a **claimed on or after** date, browse the pages, and view
 per-game and per-month statistics. The date filter begins at midnight UTC on the
@@ -253,8 +315,8 @@ filter. Twitch rewards and local recovery backups remain available.
 On startup, TDM moves an invalid or unsupported history file to
 `data/drop_history.json.bad` or the next numbered backup and starts an empty history.
 Keep the backup for recovery. If TDM cannot read or move the file, it leaves the
-original in place and disables history writes until restart. Alerts for sitewide
-rewards earned during that period can be skipped. A failed **Clear** keeps the
+original in place and disables history writes until restart. Alerts for Open
+Reward Campaign rewards earned during that period can be skipped. A failed **Clear** keeps the
 current history available.
 
 ## Refreshing and clearing cache
@@ -270,7 +332,7 @@ Clearing cache is useful for recovery; it cannot correct inaccurate campaign det
 returned by Twitch. If progress or eligibility still looks wrong, follow
 [Troubleshooting](troubleshooting.md).
 
-[All guides](README.md) · [Telegram notifications](notifications.md)
+[All guides](README.md) · [Telegram and Discord notifications](notifications.md)
 
 ## Mining hours
 
@@ -306,21 +368,33 @@ A listed channel that a drop can use goes to drop mining instead.
 **Channels watched at a time** (`watch_slots`, 1 or 2, under **Settings → Points**): with 2,
 idle watching also runs while a drop is mined. TDM then watches one listed channel next
 to the drop channel, on a second watch of its own. It uses only listed channels that
-drops cannot use and whose current stream lists no drops campaign at all, earnable or
-not (TDM asks Twitch when the stream starts and again every 15 minutes, so a campaign
+drops cannot use and whose current stream lists no drops campaign for a game TDM mines
+with a drop still to earn. A campaign for another game, a finished campaign, or a
+Twitch-wide drop such as Twitch Recap (not in the inventory, or in a special category) does not count
+(TDM asks Twitch when the stream starts and again every 15 minutes, so a campaign
 that starts mid-stream can go unnoticed for up to 15 minutes, or longer while the repeat
 check keeps failing, because the last answer is kept; while the first check has
 no answer, or failed, the channel is not used, and a failed check is retried after 2
 minutes). Drop mining keeps its channel, and the second watch is designed
-not to take drop progress (the drops checks above); this has not run live. While drop
+not to take drop progress (the drops checks above); a live run has not confirmed that yet. While drop
 mining reloads its channel list (hourly), the second watch pauses and continues after
 it; with 2 slots TDM tracks fewer drop channels, so the listed channels and their
 events still fit. The **Points** tab marks that channel
 **Watching (second slot)**; the channel list and the status line keep showing drop
 mining. Visits, priority, claims, shares, raids, moments, predictions and chat work on
 it as below. When nothing can be mined, idle watching runs as with one slot. Two watches
-double the video traffic. This mode has not been tested against Twitch yet: whether
+double the video traffic. This mode has run against Twitch in one case only: whether
 Twitch credits points and drops for two watches at a time is unknown.
+
+While the second slot watches nothing, the status line of the **Points** tab reads
+**Active, but the second slot watches nothing** and counts the listed channels per reason:
+outside mining hours, offline, banned, watched for drops, usable by drops,
+with a campaign for a game TDM mines, drops check failed, not checked yet, and visited or
+at their points limit. When no listed channel is live it says so instead. The channel points log gets
+one line when that picture changes ("Second slot watches nothing: 3 listed channels (...)"),
+one line when the second watch of a channel ends, with its reason, and one when it watches
+that channel again. The server log names the drops campaigns a stream lists, and at debug
+level the reason per channel when it changes, so a stream that keeps the slot empty can be found.
 
 - Each live listed channel gets one visit of up to 7 minutes per stream, to count toward
   its watch streak. Finished visits are kept in `data/idle_visits.json` together with
@@ -343,7 +417,8 @@ Twitch credits points and drops for two watches at a time is unknown.
   subscription, first, largest multiplier first). Ties keep the list order. With the
   balance orders TDM keeps watching its channel while it stays live, until another
   live listed channel's balance is more than 1000 points lower (`points_low`) or higher
-  (`points_high`); a visit to a new stream still goes first.
+  (`points_high`); a visit to a new stream still goes first. Between a favorite and a
+  channel that is not one, that margin does not apply.
 - `idle_streak_first` (on by default) makes the watch streak visits. Turned off, TDM
   makes no visits and watches the first channel in priority order.
 - `streak_recovery` (on by default): a visit that ran its full 7 minutes without a watch
@@ -391,11 +466,22 @@ Twitch credits points and drops for two watches at a time is unknown.
   counts only when Twitch returns it. After a failed claim on the
   watched channel, TDM reads its points again on the next idle steps (about every 30
   seconds) and retries at most twice per watched channel; after that it waits for
-  Twitch's next bonus message or another channel. A successful claim allows two retries
+  Twitch's next bonus message, the next periodic points read (about every 5 minutes) or
+  another channel. A successful claim allows two retries
   again. A failed claim on another listed channel is retried by the next points read.
-- About every 5 minutes while idle watching, TDM reads the channel points of the other
-  live listed channels in one request: balance, active multipliers and an open bonus,
-  which it claims. A failed or partial read waits for the next one.
+- About every 5 minutes while idle watching, TDM reads the channel points of the live
+  listed channels in one request: balance, active multipliers and an open bonus, which it
+  claims. The watched channel is part of it when nothing else read it since the last one,
+  so a bonus whose notice got lost (for example during the channel reload) is still
+  claimed within about 10 minutes. A failed or partial read waits for the next one.
+- When idle watching starts, and after an account change, TDM reads the balance of every
+  tracked listed channel that has none yet, offline channels too, in one request. This
+  includes channels that drops can use: for those it only reads the balance and never
+  claims a bonus. A channel left without an answer is tried again after 5 minutes. The
+  read runs only while idle watching runs, so with one slot (see above) the balances wait
+  until nothing can be mined. Until a channel is read, the **Points** tab shows its last
+  saved balance from the points history, greyed; the saved value is shown only and is not
+  used for bets or the priority order.
 - **Pause channel points** (the button on the **Points** tab, or `POST /api/points/pause`
   with `{"paused": true}` or `false`) stops idle watching and its watch until resumed or
   until TDM restarts. Drop mining is not affected. The status line of the tab shows
@@ -405,23 +491,36 @@ Twitch credits points and drops for two watches at a time is unknown.
   balance and the last gain (amount, reason and time); a dash means TDM has not seen a
   balance or a gain yet. Below it, the channel points log keeps its own lines (gains,
   claims, visits, shares, pause), separate from the main console and kept for the
-  current run. The settings of this section are under **Settings → Points** (the Points tab has a shortcut button) and save when changed; a
+  current run. Like the main console, it drops lines older than 24 hours. The settings of this section are under **Settings → Points** (the Points tab has a shortcut button) and save when changed; a
   failed save shows an error and restores the previous value.
-- The **Channel points** view of the **History** tab (a shortcut button on the **Points** tab opens it) shows, for one listed channel at a time
-  (pick it in the select), a line chart of its balance over time, a table of the points
-  gained by source (watching, bonus claim, watch streak, raid, prediction win, other) and
-  the bets TDM placed there: won, lost, refunded and the points won (Twitch's payout,
-  the stake included). The prediction row of the gains table is the net of those bets:
-  a win adds its payout less the stake, a loss subtracts the stake, so it can be
-  negative. Balance changes are kept as one sample per 5 minutes. It fills as TDM
+- The **Channel points** view of the **History** tab (a shortcut button on the **Points** tab opens it) shows one listed channel at a time
+  or **All channels** together (pick it in the select). For one channel it draws a line
+  chart of its balance over time. Below the chart, a table of the points gained by source
+  (watching, bonus claim, raid, watch streak, prediction, other) with their total, and the
+  bets TDM placed: won, lost, refunded and their net. The prediction row and the net are
+  the same number: a win adds its payout less the stake, a loss subtracts the stake, so
+  it can be negative. Gains count whenever Twitch reports them for the account, also
+  while drop mining runs, outside mining hours or while you watch on another device,
+  once TDM has looked the channel up (idle watching does that when it starts). Points
+  you spend are not subtracted, and predictions you place yourself are not counted. These counts run since TDM first recorded the channel, the date
+  shown above the table; a channel recorded before TDM kept that date shows "Since the
+  points history began". **All channels** adds up every channel's counts and draws no
+  chart. Under the tables, the bet list shows the bets of the last 90 days, newest first
+  and 20 at a time, with the time, the prediction's title and the result with its net.
+  Open a row for the picked outcome, the stake, the odds, the payout and the times the bet
+  was placed and ended. A bet without a result shows "Pending", and "No result" a day
+  after it was placed; "(unconfirmed)" means Twitch did not confirm the bet. The list
+  shows the logged-in account's bets on the listed channels only. Balance changes are kept as one sample per 5 minutes for the last 24
+  hours, then one per hour; samples older than 30 days are dropped, and a 24 h / 7 d /
+  30 d selector sets the period the chart shows. It fills as TDM
   sees balance changes, so a new install starts empty. The data is kept in
   `data/points_history.json`, for one account (logging in as another account starts it
-  empty) and bounded: at most 288 balance samples per channel and 20 channels, and a
+  empty) and bounded: 30 days of balance samples and at most 20 channels, and a
   channel removed from the list is dropped at the next save. If that file cannot be read
   or its overall shape is unexpected, TDM logs one warning, keeps recording in memory for
   the current run and does not overwrite it: fix the file or delete it, then restart. A
   single damaged channel entry is skipped with a warning and left out at the next save. TDM
-  saves the history at most once a minute, and also when idle watching stops and when
+  saves the history at most every 5 minutes, and also when idle watching stops and when
   it closes.
 - **Share watch streaks while idle watching** (off by default) shares a watch streak
   once Twitch marks it shareable, once per milestone, for live listed channels. The
@@ -448,12 +547,27 @@ Twitch credits points and drops for two watches at a time is unknown.
   counts seen last. Bets spend points and are visible to the streamer. The timing uses the
   host clock against Twitch's start time, so keep the clock synchronised: a clock that
   is more than a few seconds off bets too early on early counts, or not at all.
-  - Once means one bet per prediction while TDM runs. TDM never sends a second bet on a
+  - Once means one bet per prediction. TDM never sends a second bet on a
     prediction, also not after a failed or unanswered bet. It places no bet on a
     prediction that was locked, ended or canceled, or that Twitch reported the account
     already bet on while TDM listened (for example a bet placed in a browser). TDM keeps
-    this in memory only: after a restart or a new login it can bet again on a prediction
-    that is still open, because Twitch reports a bet only at the moment it is placed.
+    the latter in memory only: after a restart or a new login it can bet again on a
+    prediction that is still open, because Twitch reports a bet only at the moment it is
+    placed. A bet TDM sent itself is different, see the bet log below.
+  - `data/bets.jsonl` is the bet log, one JSON line per step of each bet TDM sends. A bet
+    that was withdrawn before it was sent leaves no line. A record
+    holds the event id, account, channel, prediction title, picked outcome, stake, odds,
+    the time it was placed, whether Twitch confirmed or refused it, and the result
+    (won, lost or refunded, the payout, the net and the end time) once Twitch reports it.
+    It feeds the bet list of the **History** tab and keeps the result line coming after a
+    restart. Records older than 90 days are dropped when the file loads. The line is
+    written before the bet is sent, so a restart never bets on the same prediction twice,
+    whatever the reply was. If the line cannot be written, TDM places no bet and the
+    points log says so. A line that is damaged in the middle of the file is skipped; TDM
+    then keeps the original as `bets.jsonl.bad` and rewrites the file from the valid
+    lines. A last line cut off by a crash is dropped without a copy. If the file cannot be
+    read, or the copy cannot be kept, TDM does not write it and places no bet until that is
+    fixed.
   - `prediction_strategy` picks the outcome: `smart` (default) takes the two outcomes
     with the most users and, when their user split is within 20 percentage points, bets
     on the one of the two with fewer points, otherwise on the outcome with the most users; `most_voted` picks the most
@@ -515,10 +629,12 @@ Twitch credits points and drops for two watches at a time is unknown.
   are paused or outside mining hours. Raids and chat use only the watched channel;
   claims, moments and predictions use every live listed channel. TDM follows the raid,
   moment and prediction events only while idle watching and only for the options that
-  are on.
+  are on. A request that had to wait, for example for a login, is checked once more when
+  its turn comes. If the action is no longer allowed, or another login started, TDM does
+  not send it; a later message about the same raid, moment or prediction can start it again.
 - While idle watching, TDM sends a stream lookup for listed channels it does not track
   yet, a channel points read when it starts watching a channel, one batched channel
-  points read of the other live listed channels about every 5 minutes, and a watch
+  points read of the live listed channels about every 5 minutes, and a watch
   streak read about every 5 minutes when sharing is on, and one account login read
   when it first joins a chat. The normal watch loop also sends its drop
   progress request for the watched channel every minute, and each newly tracked idle

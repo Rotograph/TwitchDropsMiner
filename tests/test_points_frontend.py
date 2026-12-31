@@ -19,12 +19,13 @@ APP_JS = (ROOT / "web" / "static" / "app.js").read_text(encoding="utf-8")
 CSS = (ROOT / "web" / "static" / "styles.css").read_text(encoding="utf-8")
 ENGLISH = json.loads((ROOT / "lang" / "English.json").read_text(encoding="utf-8"))["gui"]
 POINTS_SETTINGS_JS = re.search(r"const POINTS_SETTINGS = \{.*?\n\};", APP_JS, re.S).group(0)
-FUNCTIONS = ["makeElement", "appendLogLine", "updatePointsState", "formatHistoryTime", "formatPointsGain", "renderPoints",
+LOG_MAX_AGE_JS = re.search(r"const LOG_MAX_AGE_MS = [^;]*;", APP_JS).group(0)
+FUNCTIONS = ["makeElement", "appendLogLine", "pruneLogLines","updatePointsState", "formatHistoryTime", "formatPointsGain", "renderPoints",
              "translatePoints", "togglePointsPause", "renderPointsSettings", "showApplicablePointsFields",
              "savePointsSetting"]
 needs_node = pytest.mark.skipif(NODE is None, reason="Node.js is required for frontend tests")
 
-POINTS_DOM = REWARD_DOM + POINTS_SETTINGS_JS + r"""
+POINTS_DOM = REWARD_DOM + POINTS_SETTINGS_JS + LOG_MAX_AGE_JS + r"""
 let pointsPauseBusy = false;
 const add = (id, tag = 'div') => root.appendChild(Object.assign(new Node(tag), {id}));
 for (const id of ['points-status', 'points-pause-error', 'points-empty', 'points-table']) add(id);
@@ -197,6 +198,30 @@ assert.ok(document.getElementById('points-status').textContent.startsWith('Inact
 
 
 @needs_node
+def test_a_stored_balance_is_marked_as_last_known():
+    run_points(r"""
+updatePointsState({paused: false, active: true, channels: [
+    {login: 'read', name: 'Read', live: true, balance: 1600, stored: false, last_gain: null},
+    {login: 'kept', name: 'Kept', live: false, balance: 1500, stored: true, last_gain: null}]});
+const [read, kept] = tableRows().map(row => row.children[2]);
+assert.equal(kept.textContent, (1500).toLocaleString());
+assert.ok(kept.classes.has('points-balance-stored'));
+assert.equal(kept.attrs.title, 'last known');
+assert.ok(!read.classes.has('points-balance-stored'));
+assert.equal(read.attrs.title, undefined);
+state.translations.gui.points = {balance_stored: '<b>laatst bekend</b>'};
+renderPoints();
+const cell = tableRows()[1].children[2];
+assert.equal(cell.attrs.title, '<b>laatst bekend</b>');
+assert.equal(cell.children.length, 0);
+""")
+
+
+def test_stored_balance_style_exists():
+    assert ".points-balance-stored" in CSS
+
+
+@needs_node
 def test_translation_pass_sets_text_and_rerenders_dynamic_parts():
     run_points(r"""
 const label = Object.assign(new Node('h2'), {dataset: {pointsText: 'title'}}); root.appendChild(label);
@@ -225,6 +250,26 @@ for (let i = 0; i < 1005; i++) appendLogLine('points-log', 'line ' + i);
 assert.equal(log.children.length, 1000);
 assert.equal(lines()[0], 'line 5');
 assert.equal(lines().at(-1), 'line 1004');
+""")
+
+
+@needs_node
+def test_log_ages_out_in_an_open_tab():
+    run_points(r"""
+const realNow = Date.now;
+Date.now = () => 1000000;
+appendLogLine('points-log', 'old');
+Date.now = () => 1000000 + 3600000;
+appendLogLine('points-log', 'new');
+assert.equal(log.children.length, 2);
+pruneLogLines('points-log', 1000000 + LOG_MAX_AGE_MS);
+assert.equal(log.children.length, 2, 'exactly 24 h old is kept');
+pruneLogLines('points-log', 1000000 + LOG_MAX_AGE_MS + 1);
+assert.deepEqual(log.children.map(line => line.textContent), ['new']);
+Date.now = () => 1000000 + LOG_MAX_AGE_MS + 3600000 + 1;
+appendLogLine('points-log', 'later');
+assert.deepEqual(log.children.map(line => line.textContent), ['later'], 'appending prunes too');
+Date.now = realNow;
 """)
 
 
@@ -486,6 +531,36 @@ assert.equal(third.children[0].children.length, 0);
 state.translations.gui.points = {side_watching: 'Second slot'};
 renderPoints();
 assert.equal(tableRows()[0].children[0].children[0].textContent, 'Second slot');
+""")
+
+
+@needs_node
+def test_points_status_shows_the_second_slot_reasons():
+    run_points("state.translations.gui.points = " + json.dumps(ENGLISH["points"]) + ";\n" + r"""
+const status = () => document.getElementById('points-status').textContent;
+updatePointsState({paused: false, active: true, channels: [], side_idle: {campaign: 2, offline: 1, '<b>x</b>': 1}});
+assert.equal(status(), 'Active, but the second slot watches nothing: 2 with a campaign for a game TDM mines, 1 offline, 1 <b>x</b>');
+assert.equal(document.getElementById('points-status').children.length, 0);
+assert.equal(document.getElementById('points-status').dataset.state, 'active');
+updatePointsState({paused: false, active: true, channels: [], side_idle: {offline: 3, banned: 1}});
+assert.equal(status(), 'Active, but the second slot watches nothing: no listed channel is live');
+updatePointsState({paused: false, active: true, channels: [], side_idle: {}});
+assert.equal(status(), 'Active, but the second slot watches nothing: no listed channel is live');
+// a watched second slot, or a payload without the field, keeps the plain active text
+updatePointsState({paused: false, active: true, channels: [], side_idle: null});
+assert.equal(status(), 'Active: watching your listed channels');
+updatePointsState({paused: false, active: true, channels: []});
+assert.equal(status(), 'Active: watching your listed channels');
+// paused or inactive wins over the reasons
+updatePointsState({paused: true, active: true, channels: [], side_idle: {campaign: 1}});
+assert.ok(status().startsWith('Paused'));
+updatePointsState({paused: false, active: false, channels: [], side_idle: {campaign: 1}});
+assert.ok(status().startsWith('Inactive'));
+// another language: its templates and reason texts
+state.translations.gui.points = {side_idle_status: 'Leeg: {reasons}', side_reason_count: '{reason} ({count})',
+                                 side_reason_campaign: 'campagne'};
+updatePointsState({paused: false, active: true, channels: [], side_idle: {campaign: 2}});
+assert.equal(status(), 'Leeg: campagne (2)');
 """)
 
 

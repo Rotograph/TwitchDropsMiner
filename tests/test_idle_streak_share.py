@@ -51,6 +51,7 @@ def make_gql(reads, shares=None):
             return reads
         assert op.single_attempt is True  # a share is never resent by the client
         assert "shareViewerMilestone" in op["query"]
+        assert op.dispatch_allowed() is True  # the client asks right before it sends
         item = shares.pop(0) if len(shares) > 1 else shares[0]
         if isinstance(item, Exception):
             raise item
@@ -70,6 +71,7 @@ def setup(rows=None, *, share=True, active=True, gql=None, online=True, visits_p
         watching_channel=SimpleNamespace(get_with_default=lambda d: channel),
         can_watch=MagicMock(return_value=False),
         is_mining_time=MagicMock(return_value=True),
+        logged_in_user_id=lambda: 1,
     )
     svc = IdleWatchService(tw, visits_path)
     svc._task = MagicMock(done=lambda: not active)
@@ -218,7 +220,7 @@ async def test_tick_runs_the_check_only_while_the_loop_is_active():
     svc, tw = setup(active=False)
     svc.track = AsyncMock()
     svc.pick = MagicMock(return_value=None)
-    svc._reader = SimpleNamespace(read_due=AsyncMock())  # the points read has its own tests
+    svc._reader = SimpleNamespace(read_new=AsyncMock(return_value=False), read_due=AsyncMock(), note_read=MagicMock())  # the points read has its own tests
     tw.stop_watching = MagicMock()
     await svc._tick()
     assert tw.gql_request.call_count == 0
@@ -267,6 +269,48 @@ async def test_one_share_attempt_sends_the_mutation_once(monkeypatch, caplog, me
         svc._share_checked -= STREAK_SHARE_CHECK_SECONDS
         await svc.share_streaks()
     assert len(sent_shares(browser)) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("why", ["option off", "new login"])
+async def test_a_queued_share_is_withdrawn_and_keeps_its_attempts(monkeypatch, why):
+    async def answer(op, single_attempt=False):
+        return [read([milestone()])] if isinstance(op, list) else SHARE_OK
+
+    client, browser = real_client(monkeypatch, answer)
+
+    async def request(op):
+        if not isinstance(op, list):  # withdrawn while the share waits for its turn
+            if why == "option off":
+                tw.settings.share_watch_streaks = False
+            else:
+                svc._logins += 1
+        return await client.request(op)
+
+    svc, tw = setup(gql=request)
+    await svc.share_streaks()
+    assert sent_shares(browser) == []
+    # nothing was sent, so a later check may still share it
+    tw.settings.share_watch_streaks = True
+    tw.gql_request = client.request
+    svc._share_checked -= STREAK_SHARE_CHECK_SECONDS
+    await svc.share_streaks()
+    assert len(sent_shares(browser)) == 1
+
+
+@pytest.mark.asyncio
+async def test_a_share_cancelled_while_it_waits_in_the_queue_keeps_its_attempts(monkeypatch):
+    monkeypatch.setattr("src.services.idle_watch.STREAK_SHARE_TIMEOUT", 0.05)
+
+    async def gql(op):
+        if isinstance(op, list):
+            return [read([milestone()])]
+        await asyncio.Event().wait()  # its turn never comes: the guard is not asked
+
+    svc, tw = setup(gql=AsyncMock(side_effect=gql))
+    await svc.share_streaks()
+    assert len(shares(tw)) == 1
+    assert svc._share_tries[("m1", 9)] == 0
 
 
 @pytest.mark.asyncio
@@ -493,6 +537,7 @@ async def test_share_hanging_past_the_check_timeout_is_not_resent(monkeypatch, c
     async def gql(op):
         if isinstance(op, list):
             return [read([milestone()])]
+        assert op.dispatch_allowed() is True
         await hang.wait()
 
     svc, tw = setup(gql=AsyncMock(side_effect=gql))

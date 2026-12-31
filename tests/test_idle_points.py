@@ -1,12 +1,16 @@
 """Idle watch channel points: bonus claims, balance, streak detection."""
 
 import logging
+import time
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+import src.services.idle_watch as idle_mod
 from src.config import State
+from src.config.constants import gql_dispatch_guard
+from src.services.idle_points import POINTS_READ_SECONDS, PointsReader
 from src.services.idle_watch import CLAIM_RETRIES, IdleWatchService, Visit
 
 
@@ -38,6 +42,7 @@ def setup(*, active=True, claim=True, watched=None, gql=None):
         watching_channel=SimpleNamespace(get_with_default=lambda d: watched),
         can_watch=MagicMock(return_value=False),
         is_mining_time=MagicMock(return_value=True),
+        logged_in_user_id=lambda: 1,
     )
     svc = IdleWatchService(tw)
     svc._task = MagicMock(done=lambda: not active)
@@ -66,6 +71,26 @@ def sent(tw):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("why", ["paused", "option off", "new login"])
+async def test_a_queued_bonus_claim_is_withdrawn_when_it_is_no_longer_allowed(why):
+    async def queued(op):
+        assert op.dispatch_allowed()
+        if why == "paused":
+            svc.points_paused = True
+        elif why == "option off":
+            tw.settings.claim_channel_points = False
+        else:
+            svc._logins += 1
+        gql_dispatch_guard(op)()
+
+    svc, tw, _ = setup(gql=AsyncMock(side_effect=queued))
+    await svc.process_points(1, claim_msg())
+    tw.gql_request.assert_awaited_once()
+    assert svc._claimed == set() and svc._claiming == set() and not svc._claim_failed
+    tw.gui.points.log.assert_not_called()
+
+
+@pytest.mark.asyncio
 async def test_claim_on_the_watched_and_on_another_listed_channel():
     svc, tw, _ = setup()
     await svc.process_points(1, claim_msg(channel_id="7"))
@@ -84,6 +109,54 @@ async def test_claim_ignored_when_not_idle():
     await svc.process_points(1, earned("WATCH_STREAK"))
     assert sent(tw) == []
     assert svc.balances == {}
+
+
+@pytest.mark.asyncio
+async def test_history_counts_gains_while_not_idle():
+    # Twitch reports every gain of the account (drop mining, mining hours over, another device); the History
+    # total must follow the balance, so a listed channel's gains count whether or not idle watching runs
+    svc, tw, _ = setup(active=False)
+    await svc.process_points(1, earned("WATCH", gain=10, balance=1510))
+    await svc.process_points(1, earned("WATCH_STREAK", channel_id="7", gain=450, balance=900))
+    await svc.process_points(1, earned("WATCH", channel_id="99", gain=10))  # not listed
+    entries = svc.history.channels
+    assert entries[123]["gains"]["watch"] == 10 and entries[123]["samples"][-1][1] == 1510
+    assert entries[7]["gains"]["streak"] == 450 and 99 not in entries
+    svc.poke.assert_not_called()  # acting (shares, visits) still needs idle watching
+    tw.gui.points.log.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_a_gain_before_idle_watching_starts_belongs_to_the_logged_in_account():
+    svc, tw, _ = setup(active=False)
+    await svc.process_points(1, earned("WATCH", gain=10))
+    assert svc.history.account == 1  # set at once: without an account nothing would be saved
+    svc, tw, _ = setup(active=False)
+    svc.history.use_account(2)
+    svc.history.gain(123, "a", "WATCH", 100)  # another account's file
+    await svc.process_points(1, earned("WATCH", gain=10))
+    assert svc.history.account == 1 and svc.history.channels[123]["gains"]["watch"] == 10
+    tw.gui.points.refresh_history.assert_any_call(force=True)
+
+
+@pytest.mark.asyncio
+async def test_an_open_history_tab_follows_gains_while_not_idle():
+    svc, tw, _ = setup(active=False)
+    await svc.process_points(1, earned("WATCH", gain=10))
+    tw.gui.points.refresh_history.assert_called()
+
+
+@pytest.mark.asyncio
+async def test_history_counts_a_listed_channel_that_is_not_tracked():
+    # a channel cleanup at an inventory reload can drop the Channel; the history still knows its login
+    svc, tw, _ = setup(active=False)
+    svc.history.gain(55, "b", "WATCH", 10)
+    del tw.channels[7]
+    await svc.process_points(1, earned("WATCH", channel_id="55", gain=10, balance=300))
+    assert svc.history.channels[55]["gains"]["watch"] == 20 and svc.history.channels[55]["samples"][-1][1] == 300
+    svc.history.channels[55]["login"] = "gone"  # no longer listed
+    await svc.process_points(1, earned("WATCH", channel_id="55", gain=10, balance=310))
+    assert 55 not in svc.history.channels  # not counted, and the save drops an unlisted channel
 
 
 @pytest.mark.asyncio
@@ -343,6 +416,18 @@ def context(claim_id="x"):
     }}}}}}
 
 
+def mined_campaign(game, *, earn=True):
+    """An inventory campaign of game with a drop TDM can still earn, unless not earn."""
+    return SimpleNamespace(game=game, can_earn=MagicMock(return_value=earn))
+
+
+def mine(tw, *ids):
+    """ids become campaigns of a game TDM mines with a drop left: a stream listing one stays out of the second slot."""
+    game = SimpleNamespace(name="Mined", is_special=lambda: False)
+    tw.wanted_games = [game]
+    tw._campaigns = {i: mined_campaign(game) for i in ids}
+
+
 def tick_setup(gql, *live):
     """A real _tick on a fake client: live channels in list order, track() a no-op."""
     live = live or (SimpleNamespace(id=123, name="A", login="a", online=True, banned=False, broadcast_id=77),)
@@ -356,16 +441,19 @@ def tick_setup(gql, *live):
         watching_channel=SimpleNamespace(get_with_default=lambda d: current["watching"] or d),
         can_watch=MagicMock(return_value=False),
         is_mining_time=MagicMock(return_value=True),
+        logged_in_user_id=lambda: 1,
         stop_watching=MagicMock(),
         change_state=MagicMock(),
         watch=MagicMock(side_effect=lambda c, update_status=True: current.__setitem__("watching", c)),
+        _campaigns={},
+        wanted_games=[],
     )
     svc = IdleWatchService(tw)
     svc._task = MagicMock(done=lambda: False)
     svc.track = AsyncMock()
     svc.live_channels = lambda: current["live"]
     # these tests cover the watched channel's reads; the batched read of all channels has its own tests
-    svc._reader = SimpleNamespace(read_due=AsyncMock())
+    svc._reader = SimpleNamespace(read_new=AsyncMock(return_value=False), read_due=AsyncMock(), note_read=MagicMock())
     return svc, tw, current
 
 
@@ -537,3 +625,251 @@ async def test_a_re_watch_of_the_same_pick_counts_as_a_claim_retry():
     claims = [op for op in sent(tw) if op["operationName"] == "ClaimCommunityPoints"]
     assert len(claims) == 1 + CLAIM_RETRIES
     assert current["watching"] is not None  # it is still watched again each tick
+
+
+# --- the startup read of every listed balance ---
+
+
+def listed(cid, login, *, online=True):
+    """A listed channel for the startup read: side mode reads its drops flag and AvailableDrops (one campaign)."""
+    return SimpleNamespace(id=cid, name=login.upper(), login=login, online=online, banned=False, broadcast_id=cid * 10,
+                           drops_enabled=False, fetch_drop_campaigns=AsyncMock(return_value=[{"id": "camp"}]))
+
+
+def reads_gql(*, claims=False):
+    """Every ChannelPointsContext answers balance 900, with claim id "c<login>" when claims."""
+    def answer(op):
+        return context("c" + op["variables"]["channelLogin"] if claims else None)
+
+    async def gql(op):
+        if isinstance(op, list):
+            return [answer(o) for o in op]
+        return answer(op) if op["operationName"] == "ChannelPointsContext" else CLAIM_OK
+    return AsyncMock(side_effect=gql)
+
+
+def reads_setup(monkeypatch, *channels, gql=None, side=False):
+    """tick_setup with the real PointsReader and the online channels live; clock[0] is idle_watch's monotonic time."""
+    clock = [1000.0]
+    monkeypatch.setattr(idle_mod, "time", SimpleNamespace(monotonic=lambda: clock[0], time=time.time))
+    svc, tw, current = tick_setup(gql or reads_gql(), *channels)
+    current["live"] = [c for c in channels if c.online]
+    svc._reader = PointsReader(tw, svc)
+    if side:
+        svc.mode = "side"
+    return svc, tw, current, clock
+
+
+def batches(tw):
+    return [[op["variables"]["channelLogin"] for op in c.args[0]] for c in tw.gql_request.call_args_list
+            if isinstance(c.args[0], list)]
+
+
+def claims(tw):
+    return [op["variables"]["input"]["claimID"] for op in sent(tw)
+            if not isinstance(op, list) and op["operationName"] == "ClaimCommunityPoints"]
+
+
+@pytest.mark.asyncio
+async def test_first_tick_reads_every_listed_balance_once(monkeypatch):
+    # side mode without a candidate: no pick, so no refresh_points; a lists a campaign, b is offline, drops can use c
+    a, b, c = listed(1, "a"), listed(2, "b", online=False), listed(3, "c")
+    svc, tw, _, clock = reads_setup(monkeypatch, a, b, c, side=True)
+    tw.can_watch = MagicMock(side_effect=lambda ch: ch is c)
+    mine(tw, "camp")
+    svc._side_drops[a.broadcast_id] = (("camp",), clock[0], ())
+    await svc._tick()
+    assert batches(tw) == [["a", "b", "c"]]
+    assert svc.balances == {1: 900, 2: 900, 3: 900}
+    clock[0] += 10
+    await svc._tick()
+    # a new run in the same process reads nothing again
+    tw.logged_in_user_id = lambda: 1
+    svc._loop = AsyncMock()
+    await svc._run()
+    clock[0] += 10
+    await svc._tick()
+    assert batches(tw) == [["a", "b", "c"]]
+    # the periodic read goes on with the live channels drops cannot use
+    clock[0] += POINTS_READ_SECONDS
+    await svc._tick()
+    assert batches(tw) == [["a", "b", "c"], ["a"]]
+
+
+@pytest.mark.asyncio
+async def test_startup_read_claims_only_where_claims_are_allowed(monkeypatch):
+    # a is the pick (read by refresh_points), b live, c offline: every answer has an open bonus
+    a, b, c = listed(1, "a"), listed(2, "b"), listed(3, "c", online=False)
+    svc, tw, _, _ = reads_setup(monkeypatch, a, b, c, gql=reads_gql(claims=True))
+    await svc._tick()
+    assert batches(tw) == [["b", "c"]]
+    assert claims(tw) == ["ca", "cb"]
+
+
+@pytest.mark.asyncio
+async def test_startup_read_replaces_the_first_periodic_read(monkeypatch):
+    a, b, c = listed(1, "a"), listed(2, "b"), listed(3, "c")
+    svc, tw, _, clock = reads_setup(monkeypatch, a, b, c)
+    await svc._tick()
+    assert batches(tw) == [["b", "c"]]
+    clock[0] += 30
+    await svc._tick()
+    assert batches(tw) == [["b", "c"]]
+    clock[0] += POINTS_READ_SECONDS - 30
+    await svc._tick()
+    assert batches(tw) == [["b", "c"]] * 2
+
+
+@pytest.mark.asyncio
+async def test_startup_read_failure_waits_then_retries(monkeypatch, caplog):
+    a, b = listed(1, "a"), listed(2, "b")
+    batch = [TimeoutError(), [context(None)]]
+
+    async def gql(op):
+        if isinstance(op, list):
+            result = batch.pop(0)
+            if isinstance(result, BaseException):
+                raise result
+            return result
+        return context(None)
+    svc, tw, _, clock = reads_setup(monkeypatch, a, b, gql=AsyncMock(side_effect=gql))
+    with caplog.at_level(logging.WARNING, logger="TwitchDrops"):
+        await svc._tick()
+    # one warning and no periodic read in the same tick
+    assert caplog.messages == ["Twitch request ChannelPointsContext failed (TimeoutError)"]
+    assert batches(tw) == [["b"]]
+    clock[0] += 30
+    await svc._tick()
+    assert batches(tw) == [["b"]]
+    clock[0] += POINTS_READ_SECONDS - 30
+    await svc._tick()
+    assert batches(tw) == [["b"], ["b"]]
+    assert svc.balances[2] == 900
+
+
+@pytest.mark.asyncio
+async def test_a_short_reply_waits_before_reading_the_rest(monkeypatch):
+    a, b, c, d = listed(1, "a"), listed(2, "b"), listed(3, "c"), listed(4, "d")
+
+    async def gql(op):
+        return [context(None)] * 2 if isinstance(op, list) else context(None)
+    svc, tw, _, clock = reads_setup(monkeypatch, a, b, c, d, gql=AsyncMock(side_effect=gql))
+    await svc._tick()
+    assert batches(tw) == [["b", "c", "d"]]
+    clock[0] += 30
+    await svc._tick()
+    assert batches(tw) == [["b", "c", "d"]]
+    clock[0] += POINTS_READ_SECONDS - 30
+    await svc._tick()
+    assert batches(tw) == [["b", "c", "d"], ["d"]]
+
+
+@pytest.mark.asyncio
+async def test_a_channel_added_later_does_not_postpone_the_periodic_read(monkeypatch):
+    a, b, c = listed(1, "a"), listed(2, "b"), listed(3, "c")
+    svc, tw, current, clock = reads_setup(monkeypatch, a, b)
+    await svc._tick()
+    clock[0] += 100
+    tw.channels[c.id] = c
+    tw.settings.idle_channels.append("c")
+    current["live"].append(c)
+    await svc._tick()
+    assert batches(tw) == [["b"], ["c"]]
+    clock[0] += POINTS_READ_SECONDS - 100
+    await svc._tick()
+    assert batches(tw) == [["b"], ["c"], ["b", "c"]]
+
+
+@pytest.mark.asyncio
+async def test_a_bonus_the_watched_channel_missed_is_claimed_by_a_later_periodic_read(monkeypatch):
+    # the pick's own read finds no bonus; one opens while its claim-available is lost (a reload pause):
+    # the next batch skips the freshly read pick, the one after reads and claims it
+    a, b = listed(1, "a"), listed(2, "b")
+    svc, tw, _, clock = reads_setup(monkeypatch, a, b)
+    svc.pick = lambda live, now: a  # the slot stays on a, as across a reload's quiet re-track
+    await svc._tick()
+    assert batches(tw) == [["b"]]
+    tw.gql_request.side_effect = reads_gql(claims=True).side_effect
+    clock[0] += POINTS_READ_SECONDS
+    await svc._tick()
+    assert batches(tw) == [["b"], ["b"]]
+    clock[0] += POINTS_READ_SECONDS
+    await svc._tick()
+    assert batches(tw) == [["b"], ["b"], ["b", "a"]]
+    assert claims(tw) == ["cb", "ca"]
+
+
+@pytest.mark.asyncio
+async def test_a_lone_watched_channel_gets_its_missed_bonus_claimed_too(monkeypatch):
+    # without another channel to read no batch is sent, yet the period still starts: the pick's own read keeps
+    # it out of the first period only, and it is not read twice in one period
+    a = listed(1, "a")
+    svc, tw, _, clock = reads_setup(monkeypatch, a)
+    await svc._tick()
+    assert batches(tw) == []
+    tw.gql_request.side_effect = reads_gql(claims=True).side_effect
+    clock[0] += POINTS_READ_SECONDS - 1
+    await svc._tick()
+    assert batches(tw) == []
+    clock[0] += 1
+    await svc._tick()
+    assert batches(tw) == [["a"]]
+    assert claims(tw) == ["ca"]
+
+
+@pytest.mark.asyncio
+async def test_the_new_pick_is_read_once_and_claimed_once(monkeypatch):
+    svc, tw, _, _ = reads_setup(monkeypatch, listed(1, "a"), gql=reads_gql(claims=True))
+    await svc._tick()
+    assert names(tw) == ["ChannelPointsContext", "ClaimCommunityPoints"]
+    assert claims(tw) == ["ca"]
+
+
+@pytest.mark.asyncio
+async def test_a_none_answer_counts_as_read(monkeypatch):
+    # an entry its own GQL error failed is answered: it is not resent
+    b, c = listed(2, "b"), listed(3, "c")
+    svc, tw, _, _ = reads_setup(monkeypatch, b, c)
+    svc._send_split = AsyncMock(return_value=[context(None), None])
+    assert await svc._reader.read_new([b, c], 0) is True
+    assert svc._reader._read_ids == {2, 3}
+    assert await svc._reader.read_new([b, c], 1) is False
+    svc._send_split.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_a_channel_tracked_later_is_read_once(monkeypatch):
+    a, b = listed(1, "a"), listed(2, "b", online=False)
+    svc, tw, _, clock = reads_setup(monkeypatch, a, b)
+    del tw.channels[b.id]  # listed, not tracked yet
+    await svc._tick()
+    assert batches(tw) == []
+    tw.channels[b.id] = b
+    clock[0] += 30
+    await svc._tick()
+    clock[0] += 30
+    await svc._tick()
+    assert batches(tw) == [["b"]]
+
+
+@pytest.mark.asyncio
+async def test_account_change_reads_again(monkeypatch):
+    a, b = listed(1, "a"), listed(2, "b", online=False)
+    svc, tw, _, clock = reads_setup(monkeypatch, a, b)
+    await svc._tick()
+    svc.reset()
+    clock[0] += 30
+    await svc._tick()
+    assert batches(tw) == [["b"], ["a", "b"]]
+
+
+@pytest.mark.asyncio
+async def test_side_mode_periodic_read_includes_non_candidates(monkeypatch):
+    a = listed(1, "a")
+    svc, tw, _, clock = reads_setup(monkeypatch, a, side=True)
+    mine(tw, "camp")
+    svc._side_drops[a.broadcast_id] = (("camp",), clock[0], ())
+    await svc._tick()
+    clock[0] += POINTS_READ_SECONDS
+    await svc._tick()
+    assert batches(tw) == [["a"], ["a"]]

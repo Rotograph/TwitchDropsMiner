@@ -273,6 +273,7 @@ def test_unrelated_autosave_cannot_revert_priority_mode_save_in_flight():
             games_to_watch: games, priority_list_only: serverMode,
         }})};
     };
+    reconcileGameWatchSettings({games_to_watch: games});  // settings have loaded
     const autosave = saveSettings();
     input.checked = false;
     await onPriorityModeChange();
@@ -353,3 +354,89 @@ def test_late_partial_save_reply_preserves_newer_watch_list():
 })().catch(error=>{console.error(error);process.exitCode=1;});
 """,
     )
+
+
+def test_excluded_games_save_alone_and_report_a_failure():
+    run_javascript(
+        ["parseDropNameBlacklist", "saveExcludedGames"],
+        r"""
+const assert = require('node:assert/strict');
+const input = {value: ' Alpha \r\n\nBeta: Part 2'};
+const document = {getElementById: id => id === 'excluded-games' ? input : null};
+const state = {settings: {games_to_watch: []}, translations: {gui: {auth: {request_failed: '<b>failed</b>'}}}};
+const errors = [];
+console.error = () => {};
+function reportSettingsError(target, message) { errors.push(message); }
+let fail = false; const writes = [];
+async function queueSettingsWrite(settings) { writes.push(settings); if (fail) throw new Error('settings_save_failed'); }
+(async () => {
+    await saveExcludedGames();
+    assert.deepEqual(writes, [{excluded_games: ['Alpha', 'Beta: Part 2']}]);
+    assert.deepEqual(errors, []);
+    fail = true;
+    await saveExcludedGames();
+    assert.deepEqual(errors, ['<b>failed</b>']);
+})().catch(error => { console.error(error); process.exitCode = 1; });
+""",
+    )
+
+
+def test_settings_update_shows_excluded_games_and_autosave_never_sends_them():
+    run_javascript(
+        ["updateSettingsUI", "toggleMiningHoursRange", "saveSettings"],
+        PRIORITY_SETUP + r"""
+(async () => {
+    const box = document.getElementById('excluded-games');
+    updateSettingsUI({games_to_watch: [], excluded_games: ['Alpha', 'Beta']}, true);
+    assert.equal(box.value, 'Alpha\nBeta');
+    updateSettingsUI({games_to_watch: [], excluded_games: ['Alpha']});
+    assert.equal(box.value, 'Alpha\nBeta', 'a late reply to another save must not restore an old list');
+    let body;
+    global.fetch = async (url, options) => {
+        body = JSON.parse(options.body);
+        return {ok: true, json: async () => ({success: true, settings: {games_to_watch: []}})};
+    };
+    await saveSettings();
+    assert.equal(Object.hasOwn(body, 'excluded_games'), false);
+})().catch(error => { console.error(error); process.exitCode = 1; });
+""",
+    )
+
+
+def test_unrelated_settings_event_keeps_unsaved_text():
+    run_javascript(["updateSettingsUI", "toggleMiningHoursRange"], PRIORITY_SETUP + r"""
+const box = document.getElementById('excluded-games');
+updateSettingsUI({games_to_watch: [], excluded_games: ['Alpha']}, true);
+box.value = 'Alpha\nBeta: Part'; document.activeElement = box; // user is typing
+updateSettingsUI({games_to_watch: [], excluded_games: ['Alpha'], dark_mode: true}, true); // another tab
+assert.equal(box.value, 'Alpha\nBeta: Part');
+""")
+
+
+def test_saving_before_settings_load_does_not_clear_the_mining_list():
+    run_javascript(["parseDropNameBlacklist", "saveExcludedGames", "applyGameWatchEdit", "queueSettingsWrite"], r"""
+const assert = require('node:assert/strict');
+const document = {getElementById: () => ({value: 'Alpha'})};
+const state = {settings: {}, translations: {}};
+const gameWatchWrites = {confirmed: null, draft: [], pending: [], tail: Promise.resolve(), revision: 0};
+function renderGamesToWatch() {} function renderChannels() {} function renderInventory() {}
+function reportSettingsError() {}
+let body;
+global.fetch = async (url, options) => { body = JSON.parse(options.body);
+    return {ok: true, json: async () => ({success: true, settings: {games_to_watch: body.games_to_watch}})}; };
+saveExcludedGames().then(() => { assert.notDeepEqual(body?.games_to_watch, []); })
+    .catch(error => { console.error(error); process.exitCode = 1; });
+""")
+
+
+def test_a_click_before_settings_load_does_not_lose_saved_excluded_games():
+    html = (ROOT / "web/index.html").read_text(encoding="utf-8")
+    locked = " disabled" in html.split('id="excluded-games"')[1].split(">")[0]
+    run_javascript(["updateSettingsUI", "toggleMiningHoursRange"], PRIORITY_SETUP + f"""
+const box = document.getElementById('excluded-games');
+box.value = ''; box.disabled = {json.dumps(locked)};
+if (!box.disabled) document.activeElement = box; // a locked box cannot take the focus
+updateSettingsUI({{games_to_watch: [], excluded_games: ['Alpha', 'Beta']}}, true);
+assert.equal(box.disabled, false);
+assert.equal(box.value, 'Alpha\\nBeta', 'the next edit would save the box without the stored games');
+""")
