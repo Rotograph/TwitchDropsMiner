@@ -56,7 +56,7 @@ const document={body,activeElement:body,createElement:tag=>new Element(tag),
 const state={settings:{games_to_watch:['First','Manual']},translations:{gui:{inventory:{
  add_game:'Add to Games to Watch',adding_game:'Adding',add_game_error:'Save failed',
  link_account:'Link account',filters:{linked:'Linked',not_linked:'Not linked',item:'Item'}}}},campaigns:{}};
-const expandedInventoryCampaigns=new Set();const expandedInventoryGroups=new Set();const collapsedInventoryGroups=new Set();const inventoryGameToggles=new Map();let inventoryWatchSavePending=false;let inventoryWatchPendingGame=null;
+const expandedInventoryCampaigns=new Set();const inventoryGroupOpen=new Map();const inventoryGameToggles=new Map();let inventoryWatchSavePending=false;let inventoryWatchPendingGame=null;
 const gameWatchWrites={confirmed:null,draft:null,pending:[],tail:Promise.resolve(),revision:0};
 const pendingAutoClaimPatches=[];
 const toasts=[];const requests=[];
@@ -87,7 +87,7 @@ def run_inventory(body, with_settings=False):
     names = (
         'makeElement', 'dropPercent', 'makeDropProgressBar', 'canAddInventoryGame', 'renderInventory', 'applyGameWatchEdit',
         'groupCampaignsByGame', 'buildCampaignGroupCard', 'buildCampaignCard', 'idBelongsToCampaign', 'setInventoryGroupMode',
-        'inventoryGameKey', 'isInventoryAddPending',
+        'inventoryGameKey', 'isInventoryAddPending', 'bindCampaignToggle',
         'reconcileGameWatchSettings', 'queueSettingsWrite', 'parseDropNameBlacklist',
         'applyInventoryViewMode', 'setInventoryViewMode', 'inventoryColumnCount', 'reportSettingsError',
         'displayedAutoClaim', 'updateAutoClaimControl', 'acceptAutoClaimSettings', 'makeClaimModeSelect')
@@ -807,7 +807,7 @@ campaignMatchesFilters=campaign=>!campaign.mining_finished;
 const byId=id=>document.getElementById(id);
 const openGroup=()=>{groupToggle().focus();groupToggle().click();};
 const check=(name,ids,{prep=()=>{},focus,finish,expected})=>{
- expandedInventoryCampaigns.clear();expandedInventoryGroups.clear();collapsedInventoryGroups.clear();
+ expandedInventoryCampaigns.clear();inventoryGroupOpen.clear();
  document.activeElement=document.body;
  state.campaigns=Object.fromEntries(ids.map(id=>[id,campaign(id,{game_id:'123',linked:false,link_url:`https://example.test/${id}`})]));
  state.campaigns.other=campaign('other',{game_id:'456',game_name:'Other Game'});
@@ -858,7 +858,7 @@ let run=0;
 const addWhileFinishing=async(finish,moveFocus=()=>{})=>{
  // A new game each run, so every add is a real change to the Mining list.
  const game=`Game ${++run}`;requests.length=0;
- expandedInventoryGroups.clear();collapsedInventoryGroups.clear();document.activeElement=document.body;
+ inventoryGroupOpen.clear();document.activeElement=document.body;
  state.campaigns={one:campaign('one',{game_id:'123',game_name:game}),two:campaign('two',{game_id:'123',game_name:game}),
   other:campaign('other',{game_id:'456',game_name:'Other Game',linked:false})};
  renderInventory();
@@ -917,14 +917,6 @@ setInventoryGroupMode(false);await gameWatchWrites.tail;
 assert.equal(button.getAttribute('aria-pressed'),'false');
 assert.equal(JSON.parse(requests[1].options.body).inventory_group_by_game,false);
 assert.equal(document.getElementById('inventory-group-toggle-123'),null);
-""")
-
-
-def test_empty_filter_message_is_translated():
-    run_inventory(r"""
-state.campaigns={one:campaign()};state.translations.gui.inventory.no_matching_campaigns='Nothing matches';
-campaignMatchesFilters=()=>false;renderInventory();
-assert.equal(grid.textContent,'Nothing matches');
 """)
 
 

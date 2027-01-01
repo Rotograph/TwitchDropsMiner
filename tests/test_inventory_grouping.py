@@ -23,6 +23,7 @@ def test_campaigns_group_by_game_in_first_seen_order():
         {"id": "c2", "game_id": "", "game_name": "No ID Game"},
     ]
     script = f"""
+{extract_javascript_function(source, "inventoryGameKey")}
 {extract_javascript_function(source, "groupCampaignsByGame")}
 const groups = groupCampaignsByGame({json.dumps(campaigns)});
 process.stdout.write(JSON.stringify(groups.map(group => group.map(campaign => campaign.id))));
