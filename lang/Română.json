@@ -220,6 +220,8 @@
             "idle_channels_save_error": "Canalele nu au putut fi salvate. Introduceți până la 20 de nume de canale Twitch, folosind doar litere, cifre și caractere de subliniere.",
             "advanced": "Setări avansate",
             "advanced_save_error": "Setarea nu a putut fi salvată. Încearcă din nou.",
+            "claim_bonus": "Revendică bonusurile de puncte ale canalului în timpul vizionării în perioadele de inactivitate",
+            "claim_bonus_help": "La fiecare cinci minute, TDM verifică canalul urmărit în așteptare și revendică bonusul disponibil. Nu revendică niciodată același bonus de două ori, chiar dacă Twitch nu confirmă revendicarea.",
             "join_chat": "Intră pe chat în timpul vizionării în perioadele de inactivitate",
             "join_chat_help": "Numele tău poate apărea în lista de chat a canalului urmărit în perioadele de inactivitate. TDM primește mesajele de pe chat, dar nu le salvează și nu trimite mesaje.",
             "join_raids": "Participă la raiduri în timpul vizionării în perioadele de inactivitate",

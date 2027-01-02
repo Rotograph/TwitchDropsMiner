@@ -220,6 +220,8 @@
             "idle_channels_save_error": "De kanalen konden niet worden opgeslagen. Voer maximaal 20 Twitch-kanaalnamen in, met alleen letters, cijfers en underscores.",
             "advanced": "Geavanceerd",
             "advanced_save_error": "Kan deze instelling niet opslaan. Probeer het opnieuw.",
+            "claim_bonus": "Bonussen met kanaalpunten claimen tijdens inactief kijken",
+            "claim_bonus_help": "TDM controleert elke vijf minuten het kanaal dat je tijdens inactiviteit bekijkt en claimt een beschikbare bonus. TDM claimt dezelfde bonus nooit twee keer, ook niet als Twitch de claim niet bevestigt.",
             "join_chat": "Deelnemen aan de chat tijdens inactief kijken",
             "join_chat_help": "Je naam kan verschijnen in de chatlijst van het kanaal dat je tijdens inactiviteit bekijkt. TDM ontvangt chatberichten, maar slaat ze nooit op en plaatst geen berichten in de chat.",
             "join_raids": "Meedoen aan raids tijdens inactief kijken",

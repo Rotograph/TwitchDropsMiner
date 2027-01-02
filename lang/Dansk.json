@@ -220,6 +220,8 @@
             "idle_channels_save_error": "Kanalerne kunne ikke gemmes. Angiv op til 20 Twitch-kanalnavne, kun med bogstaver, tal og understregninger.",
             "advanced": "Avanceret",
             "advanced_save_error": "Indstillingen kunne ikke gemmes. Prøv igen.",
+            "claim_bonus": "Hent bonusser med kanalpoint ved visning i inaktive perioder",
+            "claim_bonus_help": "Hvert femte minut tjekker TDM den kanal, du ser i tomgang, og henter en tilgængelig bonus. TDM henter aldrig den samme bonus to gange, heller ikke hvis Twitch ikke bekræfter den.",
             "join_chat": "Deltag i chatten ved visning i inaktive perioder",
             "join_chat_help": "Dit navn kan vises på chatlisten for den kanal, du ser i inaktive perioder. TDM modtager chatbeskeder, men gemmer dem aldrig og skriver ikke i chatten.",
             "join_raids": "Deltag i raids ved visning i inaktive perioder",

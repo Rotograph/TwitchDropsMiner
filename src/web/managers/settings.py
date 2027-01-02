@@ -238,7 +238,7 @@ class SettingsManager:
             idle_channels = ChannelLoginSettings.normalize(idle_channels)
         if "idle_instance_id" in settings_data and settings_data["idle_instance_id"] != self._instance_id:
             raise ValueError("stale_idle_settings")
-        idle_actions = ("join_chat", "join_raids")
+        idle_actions = ("claim_bonus", "join_chat", "join_raids")
         for key in idle_actions:
             if key in settings_data and not isinstance(settings_data[key], bool):
                 raise ValueError(f"invalid_{key}")

@@ -29,6 +29,24 @@ if TYPE_CHECKING:
 logger = logging.getLogger("TwitchDrops")
 
 
+async def send_once(
+    twitch: Twitch, op: GQLOperation, allowed: Callable[[], bool], *, timeout: float = 15,
+) -> JsonType | None:
+    """One attempt. Recheck eligibility at the HTTP or browser transport boundary."""
+    request = copy(op)
+    request.single_attempt = True
+    request.dispatch_allowed = lambda: (
+        (op.dispatch_allowed is None or op.dispatch_allowed()) and allowed()
+    )
+    if not request.dispatch_allowed():
+        return None
+    try:
+        return await asyncio.wait_for(twitch.gql_request(request), timeout=timeout)
+    except (MinerException, aiohttp.ClientError, TimeoutError) as exc:
+        logger.warning("Idle action unconfirmed (%s)", type(exc).__name__)
+        return None
+
+
 class IdleEvents:
     """Use free topic slots only. Invalidate callbacks before switching or draining."""
 
@@ -155,21 +173,11 @@ class IdleEvents:
             self._topics = wanted
 
     async def send(self, op: GQLOperation, allowed: Callable[[], bool]) -> JsonType | None:
-        """One attempt. Recheck eligibility at the HTTP or browser transport boundary."""
+        """One attempt, only while the subscriptions that triggered it still exist."""
         topics = self._topics
-        request = copy(op)
-        request.single_attempt = True
-        request.dispatch_allowed = lambda: (
-            self._topics is topics and bool(topics)
-            and (op.dispatch_allowed is None or op.dispatch_allowed()) and allowed()
+        return await send_once(
+            self._twitch, op, lambda: self._topics is topics and bool(topics) and allowed()
         )
-        if not request.dispatch_allowed():
-            return None
-        try:
-            return await asyncio.wait_for(self._twitch.gql_request(request), timeout=15)
-        except (MinerException, aiohttp.ClientError, TimeoutError) as exc:
-            logger.warning("Idle action unconfirmed (%s)", type(exc).__name__)
-            return None
 
     def _accept_raid(self, channel_id: int, message: JsonType) -> bool:
         """Observe ends even while an inventory refresh temporarily prevents dispatch."""

@@ -71,6 +71,8 @@ default_settings = {
     "allow_unlinked_campaigns": False,
     "auto_claim": DEFAULT_AUTO_CLAIM,
     "auto_claim_revision": 0,
+    "claim_bonus": False,
+    "claim_bonus_revision": 0,
     "connection_quality": 1,
     "dark_mode": False,
     "discord_webhook_url": "",
@@ -314,6 +316,8 @@ class Settings:
     allow_unlinked_campaigns: bool
     auto_claim: AutoClaimSettings
     auto_claim_revision: int
+    claim_bonus: bool
+    claim_bonus_revision: int
     connection_quality: int
     dark_mode: bool
     discord_webhook_url: str
@@ -414,6 +418,7 @@ class Settings:
         except ValueError:
             logger.warning("Invalid idle_channels in settings.json. Idle watching is off.")
             settings["idle_channels"] = []
+        IdleActionSettings.normalize_opt_in(settings, "claim_bonus")
         IdleActionSettings.normalize_opt_in(settings, "join_chat")
         IdleActionSettings.normalize_opt_in(settings, "join_raids")
         # Do not fill missing or invalid limits with defaults and leave spending enabled.

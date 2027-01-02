@@ -17,6 +17,7 @@ from src.i18n import _
 from src.models.channel import Channel
 from src.services.chat_presence import ChatPresence
 from src.services.idle_events import IdleEvents
+from src.services.points_bonus import PointsBonus
 from src.utils import task_wrapper
 
 
@@ -53,11 +54,13 @@ class IdleWatch:
         self._wake = asyncio.Event()
         self._chat = ChatPresence(twitch, self)
         self._events = IdleEvents(twitch, self)
+        self._bonus = PointsBonus(twitch, self, self._events.ledger)
 
     def reset(self) -> None:
         """Forget account-owned activity after the watch loop drains."""
         self._chat.reset()
         self._events.cancel()
+        self._bonus.cancel()
 
     def wake(self) -> None:
         """Recheck the idle policy before acting again, even during an in-flight request."""
@@ -65,6 +68,7 @@ class IdleWatch:
         self._show(None)
         self._chat.cancel()
         self._events.cancel()
+        self._bonus.cancel()
 
     async def until_drops(self) -> Channel:
         """Wait for a channel to mine, and watch listed channels in the meantime."""
@@ -119,7 +123,10 @@ class IdleWatch:
         try:
             await self._events.follow(channel)
         finally:
-            await self._chat.follow(channel)
+            try:
+                await self._bonus.follow(channel)
+            finally:
+                await self._chat.follow(channel)
 
     @task_wrapper
     async def _run(self) -> None:
