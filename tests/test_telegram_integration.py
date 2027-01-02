@@ -206,7 +206,7 @@ class TestTelegramTransport(unittest.IsolatedAsyncioTestCase):
         self.session.__aexit__.assert_awaited_once()
 
     async def test_timeout_returns_false_and_closes_session(self):
-        self.session.post.return_value.__aenter__.side_effect = asyncio.TimeoutError()
+        self.session.post.return_value.__aenter__.side_effect = TimeoutError()
         self.assertFalse(await self.notifier.test_connection())
         self.session.__aexit__.assert_awaited_once()
 

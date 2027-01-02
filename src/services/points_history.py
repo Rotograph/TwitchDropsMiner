@@ -1,4 +1,4 @@
-"""Balance history, gains per source and bet results of the listed channels (`data/points_history.json`)."""
+"""Balance history, gains per source, bet results and watch time of the listed channels (`data/points_history.json`)."""
 
 from __future__ import annotations
 
@@ -27,6 +27,10 @@ HOUR_SECONDS = 3600
 KEEP_SECONDS = 30 * 86400
 # about 2 MB per save with 20 channels of 1000 samples, so not every minute
 SAVE_INTERVAL_SECONDS = 300
+# both watch loops poll every 10 seconds: one poll counts at most this much, so a pause is not counted
+WATCH_POLL_SECONDS = 15
+# a channel reload pauses the watch for less than this: the stretch goes on
+WATCH_GAP_SECONDS = 120
 CATEGORIES = ("watch", "bonus", "raid", "streak", "bet", "other")
 # points_won is gross, as Twitch sends it (the stake included); gains["bet"] holds the net
 BET_KEYS = ("won", "lost", "refunded", "points_won")
@@ -46,7 +50,7 @@ def _count(value: object) -> bool:
 
 
 class PointsHistory:
-    """Per listed channel: balance samples, gains by category and bet counts, kept for one account.
+    """Per listed channel: balance samples, gains by category, bet counts and watch time, kept for one account.
 
     Saved like the visits file: only when changed and at most every 5 minutes, never over a file that
     could not be read.
@@ -57,17 +61,24 @@ class PointsHistory:
         self._now = time.time
         self._monotonic = time.monotonic
         self.account: int | None = None
-        # channel id -> {"login", "samples", "gains", "bets"}
+        # channel id -> {"login", "samples", "gains", "bets", "watched"}
         self.channels: dict[int, dict[str, Any]] = {}
-        # rises on every change, so the dashboard side can tell whether it has to send again
+        # channel id -> (last successful poll, seconds) of the current watch; in memory only
+        self._stretches: dict[int, tuple[float, float]] = {}
+        # rises on every change but watch time, so the dashboard side can tell whether it has to send again
         self.revision = 0
         # the file exists but is unusable: it is never written, recording continues in memory
         self._load_failed = False
         self._load()
-        # the account and revision the file holds
-        self._saved: tuple[int | None, int] = (self.account, self.revision)
+        # what the file holds
+        self._saved = self._stamp()
         self._save_failed = False
         self._tried_at: float | None = None
+
+    def _stamp(self) -> tuple[int | None, int, int]:
+        """Changes with everything that is saved. Watch time has its own part: it changes at every poll, and a
+        new revision sends the whole history to the dashboard again."""
+        return self.account, self.revision, sum(c["watched"] for c in self.channels.values())
 
     @staticmethod
     def _thin(samples: list[list[int]], now: int) -> list[list[int]]:
@@ -133,6 +144,8 @@ class PointsHistory:
             "samples": PointsHistory._thin([list(s) for s in samples], now),
             "gains": {c: gains.get(c, 0) for c in CATEGORIES},
             "bets": {k: bets.get(k, 0) for k in BET_KEYS},
+            # absent in a file from before watch time was counted
+            "watched": entry["watched"] if _count(entry.get("watched")) else 0,
         }
         # a legacy entry has no since: its counters are older than its kept samples
         if _count(entry.get("since")):
@@ -162,6 +175,7 @@ class PointsHistory:
         if account is None or account == self.account:
             return False
         cleared = self.account is not None
+        self._stretches.clear()
         if cleared:
             self.channels.clear()
             self.revision += 1
@@ -175,7 +189,7 @@ class PointsHistory:
                 return None
             entry = self.channels[channel_id] = {
                 "login": login, "samples": [], "gains": dict.fromkeys(CATEGORIES, 0), "bets": dict.fromkeys(BET_KEYS, 0),
-                "since": int(self._now()),
+                "watched": 0, "since": int(self._now()),
             }
         entry["login"] = login
         self.revision += 1
@@ -220,6 +234,29 @@ class PointsHistory:
         elif key == "lost":
             entry["gains"]["bet"] -= stake
 
+    def watch(self, channel_id: int, login: str) -> None:
+        """Count a successful watch poll: the time since the channel's previous one, at most WATCH_POLL_SECONDS."""
+        now = self._monotonic()
+        last, seconds = self._stretches.get(channel_id, (now, 0.0))
+        if now - last > WATCH_GAP_SECONDS:
+            last, seconds = now, 0.0
+        longer = seconds + min(now - last, WATCH_POLL_SECONDS)
+        self._stretches[channel_id] = (now, longer)
+        entry = self.channels.get(channel_id)
+        if entry is None or entry["login"] != login:
+            entry = self._entry(channel_id, login)
+        if entry is not None:
+            entry["watched"] += int(longer) - int(seconds)
+
+    def watched(self, login: str) -> int | None:
+        """All counted watch seconds of login, None without an entry."""
+        return next((int(c["watched"]) for c in self.channels.values() if c["login"] == login), None)
+
+    def watching_for(self, channel_id: int) -> int:
+        """Seconds of the channel's current watch, 0 before its first poll and after a gap."""
+        last, seconds = self._stretches.get(channel_id, (0.0, 0.0))
+        return int(seconds) if self._monotonic() - last <= WATCH_GAP_SECONDS else 0
+
     def save(self, logins: Collection[str], *, force: bool = False) -> bool:
         """Drop unlisted channels, then write when changed and the last attempt is 5 minutes old (force: now,
         when idle watching stops or at shutdown). A damaged file is never written.
@@ -233,7 +270,7 @@ class PointsHistory:
             self.revision += 1
         if self._load_failed or self._path is None or self.account is None:
             return False
-        state = (self.account, self.revision)
+        state = self._stamp()
         if state == self._saved:
             return True
         now = self._monotonic()

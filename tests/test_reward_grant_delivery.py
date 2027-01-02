@@ -13,7 +13,15 @@ from src.models.reward_campaign import GRANTS_PER_UPDATE, RewardLedger
 from src.services.inventory_service import InventoryService
 from src.web.managers.inventory import InventoryManager
 from tests.test_reward_campaigns import (
-    CAMPAIGN_ID, GROUP_ID, NOW, _channel, _data, _gql, _granted_build, _group, _progress_response,
+    CAMPAIGN_ID,
+    GROUP_ID,
+    NOW,
+    _channel,
+    _data,
+    _gql,
+    _granted_build,
+    _group,
+    _progress_response,
     _twitch,
 )
 

@@ -726,22 +726,36 @@ async def test_malformed_outcomes_are_skipped_at_send_time():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(("reply", "code"), [
-    ({"data": {"makePrediction": {"prediction": None, "error": {"code": "NOT_ENOUGH_POINTS"}}}}, "NOT_ENOUGH_POINTS"),
-    ({"data": {"makePrediction": None}}, "unknown"),
-    ({"data": {"makePrediction": {"prediction": None, "error": {}}}}, "unknown"),  # an empty error
-    ({"data": {"makePrediction": {"prediction": {"id": "p"}, "error": {"code": ""}}}}, "unknown"),
-    ({}, "unknown"),
+async def test_a_named_bet_error_is_a_refusal_and_never_resent():
+    svc, tw, *_ = setup(reply={"data": {"makePrediction": {"prediction": None, "error": {"code": "NOT_ENOUGH_POINTS"}}}})
+    await svc.events.predictions.process_event(1, event())
+    await settle()
+    await svc.events.predictions.process_event(1, event())
+    await settle()
+    assert len(sent(tw)) == 1
+    tw.gui.points.log.assert_called_once_with("bet_failed", channel="A", code="NOT_ENOUGH_POINTS")
+    assert "e1" in svc.events.predictions._placed
+    assert svc.bets == 0  # the points were not spent
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("reply", [
+    {"data": {"makePrediction": None}},
+    {"data": {"makePrediction": {"prediction": None, "error": {}}}},  # an empty error
+    {"data": {"makePrediction": {"prediction": {"id": "p"}, "error": {"code": ""}}}},
+    {"data": {"makePrediction": {"prediction": None, "error": {"code": "UNKNOWN"}}}},
+    {},
 ])
-async def test_bet_error_replies_are_logged_and_never_resent(reply, code):
+async def test_a_bet_reply_without_a_named_error_may_be_placed_and_counts_as_spent(reply):
     svc, tw, *_ = setup(reply=reply)
     await svc.events.predictions.process_event(1, event())
     await settle()
     await svc.events.predictions.process_event(1, event())
     await settle()
     assert len(sent(tw)) == 1
-    tw.gui.points.log.assert_called_once_with("bet_failed", channel="A", code=code)
-    assert "e1" in svc.events.predictions._placed
+    tw.gui.points.log.assert_called_once_with("bet_unknown", points=50, channel="A", title="Who wins?")
+    assert svc.bets == 1
+    assert svc.bet_log.entries(tw.logged_in_user_id())[0]["status"] == "sending"  # still waits for its result
 
 
 @pytest.mark.asyncio
@@ -928,7 +942,7 @@ def logged_bet(svc, event_id="e1", user_id=42, stake=100):
     """A bet record of channel a sent before a restart, its result not yet in."""
     return svc.bet_log.sending(
         event_id=event_id, user_id=user_id, channel_id=1, login="a", channel="A", title="Who wins?",
-        outcome="T1", stake=stake, odds=2.0,
+        outcome="T1", stake=stake, odds=2.0, outcomes=[],
     )
 
 
@@ -1072,6 +1086,7 @@ async def test_the_new_accounts_bets_are_sent_right_after_login(tmp_path, monkey
     client = miner(tmp_path, monkeypatch)
     assert client.idle_watch.bet_log.sending(
         event_id="e", user_id=42, channel_id=1, login="a", channel="A", title="t", outcome="o", stake=10, odds=None,
+        outcomes=[],
     ) is not None
     assert (tmp_path / "bets.jsonl").exists()
     calls = []
@@ -1596,6 +1611,92 @@ def test_odds_without_stake_match_the_old_formula(pairs, odds):
 ])
 def test_odds_count_the_own_stake(pairs, stake, odds):
     assert PredictionStrategy.odds(outcomes(*pairs), 0, stake) == pytest.approx(odds)
+
+
+@pytest.mark.asyncio
+async def test_a_bet_records_every_outcome_it_chose_from():
+    svc, *_ = setup(reply=BET_OK, prediction_strategy="most_voted")
+    message = event()
+    outcomes = message["data"]["event"]["outcomes"]
+    outcomes.append({"id": "o3", "title": None, "total_users": "x"})
+    expected = [
+        {"title": o["title"], "users": o["total_users"], "points": o["total_points"], "picked": i == 1}
+        for i, o in enumerate(outcomes[:2])
+    ]
+    await svc.events.predictions.process_event(1, message)
+    await settle()
+    logged = svc.bet_log._records["e1"]["outcomes"]
+    assert logged == [*expected, {"title": "", "users": 0, "points": 0, "picked": False}]
+
+
+def prediction_lines(path):
+    lines = [json.loads(line) for line in path.read_text(encoding="utf8").splitlines()]
+    return [{k: v for k, v in line.items() if k != "at"} for line in lines]
+
+
+@pytest.mark.asyncio
+async def test_a_skipped_prediction_and_its_end_are_logged_once(tmp_path):
+    svc, tw, *_ = setup(reply=BET_OK, prediction_min_odds=50.0)
+    svc.prediction_log = idle_mod.PredictionLog(tmp_path / "predictions.jsonl")
+    await svc.events.predictions.process_event(1, event())
+    await settle()
+    for status in ("LOCKED", "RESOLVED", "RESOLVED"):
+        message = event(status=status, pairs=((30, 300), (40, 60)))
+        message["data"]["event"]["winning_outcome_id"] = "o1" if status == "RESOLVED" else None
+        await svc.events.predictions.process_event(1, message)
+    assert sent(tw) == [] and not svc.bet_log.has("e1")
+    assert prediction_lines(tmp_path / "predictions.jsonl") == [
+        {"type": "skipped", "event_id": "e1", "channel_id": 1, "login": "a", "title": "Who wins?",
+         "reason": "odds below minimum", "balance": 1000, "outcomes": [
+             {"title": "T0", "users": 10, "points": 100, "picked": False},
+             {"title": "T1", "users": 20, "points": 50, "picked": False}]},
+        {"type": "ended", "event_id": "e1", "channel_id": 1, "title": "Who wins?", "status": "RESOLVED", "outcomes": [
+            {"title": "T0", "users": 30, "points": 300, "won": False},
+            {"title": "T1", "users": 40, "points": 60, "won": True}]},
+    ]
+
+
+@pytest.mark.asyncio
+async def test_a_placed_bet_logs_only_the_end_of_its_prediction(tmp_path):
+    svc, tw, *_ = setup(reply=BET_OK)
+    svc.prediction_log = idle_mod.PredictionLog(tmp_path / "predictions.jsonl")
+    await svc.events.predictions.process_event(1, event())
+    await settle()
+    await svc.events.predictions.process_event(1, event(status="CANCELED"))
+    assert len(sent(tw)) == 1
+    [line] = prediction_lines(tmp_path / "predictions.jsonl")
+    assert (line["type"], line["status"]) == ("ended", "CANCELED") and not any(o["won"] for o in line["outcomes"])
+
+
+@pytest.mark.asyncio
+async def test_a_bet_that_may_not_be_placed_now_is_not_logged_as_skipped(tmp_path):
+    svc, *_ = setup(reply=BET_OK)
+    svc.prediction_log = idle_mod.PredictionLog(tmp_path / "predictions.jsonl")
+    svc.points_paused = True
+    await svc.events.predictions.process_event(1, event())
+    await settle()
+    assert not (tmp_path / "predictions.jsonl").exists()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("outcomes", [None, "x", ["b"], [{"id": 5}]])
+async def test_an_unwritable_prediction_log_and_bad_outcomes_stop_nothing(tmp_path, caplog, outcomes):
+    svc, tw, *_ = setup(reply=BET_OK)
+    svc.prediction_log = idle_mod.PredictionLog(tmp_path)  # a folder: every write fails
+    message = event("bad", status="RESOLVED")
+    message["data"]["event"] |= {"outcomes": outcomes, "winning_outcome_id": "o1"}
+    await svc.events.predictions.process_event(1, message)
+    await svc.events.predictions.process_event(1, event("other", status="RESOLVED"))
+    await svc.events.predictions.process_event(1, event())
+    await settle()
+    assert len(sent(tw)) == 1
+    assert caplog.text.count("Prediction log could not be written") == 1
+
+
+def test_the_client_keeps_the_prediction_log_in_the_data_folder(tmp_path, monkeypatch):
+    client = miner(tmp_path, monkeypatch)
+    client.idle_watch.prediction_log.write("ended", "e")
+    assert (tmp_path / "predictions.jsonl").exists()
 
 
 @pytest.mark.asyncio

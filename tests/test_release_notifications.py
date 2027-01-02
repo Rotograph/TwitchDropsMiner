@@ -193,10 +193,12 @@ class TestReleaseCheck(unittest.IsolatedAsyncioTestCase):
 
     async def test_run_survives_a_failing_check(self):
         sleep = AsyncMock(side_effect=asyncio.CancelledError)
-        with patch.object(ReleaseService, "check", new=AsyncMock(side_effect=RuntimeError)), \
-                patch("src.services.release_service.asyncio.sleep", new=sleep):
-            with self.assertRaises(asyncio.CancelledError):
-                await self.service.run()
+        with (
+            patch.object(ReleaseService, "check", new=AsyncMock(side_effect=RuntimeError)),
+            patch("src.services.release_service.asyncio.sleep", new=sleep),
+            self.assertRaises(asyncio.CancelledError),
+        ):
+            await self.service.run()
         sleep.assert_awaited_once_with(ReleaseService.CHECK_INTERVAL)
 
 

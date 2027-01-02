@@ -109,7 +109,7 @@ async def test_avatar_timeout_leaves_login_usable_and_does_not_retry(monkeypatch
     async def timeout(awaitable, seconds):
         timeouts.append(seconds)
         awaitable.close()
-        raise asyncio.TimeoutError
+        raise TimeoutError
 
     monkeypatch.setattr("src.web.managers.login.asyncio.wait_for", timeout)
     manager = MagicMock()

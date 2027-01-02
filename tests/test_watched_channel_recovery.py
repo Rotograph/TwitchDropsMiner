@@ -178,6 +178,10 @@ async def test_claim_refused_after_a_reload_ends_manual_mode(tmp_path, monkeypat
     assert not replies
     assert client.is_manual_mode() is stays
     assert client.watching_channel.get_with_default(None).id == (1 if stays else 2)
+    if retry == REFUSED:
+        client.gui.inv.refresh_campaigns.assert_called_with(client.inventory)
+        client.gui.broadcast_wanted_items.assert_called()
+        assert campaign.timed_drops["b"].waiting_for_claim
 
 
 @pytest.mark.asyncio
@@ -620,11 +624,14 @@ async def test_only_failed_watch_of_current_stream_rechecks_channel(succeeded, c
     selected.set(channel)
     service = WatchService(SimpleNamespace(
         is_mining_time=lambda: True, watching_channel=selected, wanted_games=[], inventory=[],
+        idle_watch=MagicMock(),
     ))
     service.watch_sleep = AsyncMock(side_effect=[None, asyncio.CancelledError])
     with pytest.raises(asyncio.CancelledError):
         await service.watch_loop()
     assert channel.check_online.called is checked
+    # only a successful poll of the current broadcast counts as watch time
+    assert service._twitch.idle_watch.record_watched.called is (succeeded and current)
 
 
 @pytest.mark.asyncio
@@ -676,3 +683,17 @@ async def test_replan_during_the_claim_wait_keeps_the_channel_with_reward_priori
         assert client.watching_channel.get_with_default(None).id == watched.id
     finally:
         client.drop_claims.clear()
+
+
+def test_the_points_tab_is_refreshed_once_the_watched_channel_changed():
+    twitch = MagicMock()
+    selected = AwaitableValue()
+    twitch.watching_channel = selected
+    shown = []
+    twitch.gui.points.refresh.side_effect = lambda: shown.append(selected.get_with_default(None))
+    service = WatchService(twitch)
+    one, two = MagicMock(id=1), MagicMock(id=2)
+    service.watch(one)
+    service.watch(two)  # a direct switch, without stop_watching() in between
+    service.stop_watching()
+    assert shown == [one, two, None]

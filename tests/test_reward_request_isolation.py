@@ -1,7 +1,7 @@
 """Failures and cancellation in directory and optional reward queries stay isolated."""
 
 import asyncio
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock
 
 import aiohttp
@@ -24,8 +24,8 @@ from tests.test_reward_campaigns import (
     _channels_fetch_client,
     _data,
     _drop,
-    _group,
     _gql,
+    _group,
     _progress_response,
     _regular,
     _run_client,
@@ -232,7 +232,7 @@ async def test_disabled_reward_does_not_select_flagless_channel_or_hide_real_gra
     tagged = _channel(twitch, drops_enabled=True)
     service = InventoryService(twitch)
     watch = WatchService(twitch)
-    next_hour = datetime.now(timezone.utc) + timedelta(hours=1)
+    next_hour = datetime.now(UTC) + timedelta(hours=1)
 
     assert not watch.can_watch(flagless)
     assert not reward.can_earn_within(next_hour)

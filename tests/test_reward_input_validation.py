@@ -1,6 +1,6 @@
 """Invalid reward metadata is isolated before it can affect the shared inventory."""
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -91,7 +91,7 @@ def test_started_unfinishable_lane_yields_to_a_finishable_unstarted_lane():
 
 def test_a_held_unstarted_lane_survives_reordered_groups():
     ledger = RewardLedger()
-    retry_at = datetime.now(timezone.utc) + timedelta(hours=1)
+    retry_at = datetime.now(UTC) + timedelta(hours=1)
     ledger.uncredited["held"] = (NO_READING, retry_at, True)
     data = _data([_group("other"), _group("held")])
     campaign = RewardCampaign.from_reward_campaign(_twitch(), data, {}, "uid", ledger=ledger)

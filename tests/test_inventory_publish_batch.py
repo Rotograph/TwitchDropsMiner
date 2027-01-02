@@ -6,6 +6,7 @@ import re
 import time
 from collections import deque
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -37,6 +38,8 @@ class SocketServer:
         self.on_inventory = lambda: None
 
     async def emit(self, event, data, **_):
+        # The real server can wait for an earlier event to finish enqueueing.
+        await asyncio.sleep(0)
         self.events.append((event, json.loads(json.dumps(data))))
         if event not in ("campaign_add", "inventory_batch_update"):
             return
@@ -236,6 +239,23 @@ async def cancel_publish(miner):
     return SHOWN
 
 
+async def cancel_while_adding(miner, *, done):
+    status = miner.twitch.gui.status
+    update = status.update
+
+    def cancel(text):
+        update(text)
+        if f"({done}/6)" in text:
+            asyncio.current_task().cancel()
+
+    status.update = cancel
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.create_task(
+            miner.service._publish_inventory(sample_campaigns(miner.twitch), time.monotonic()))
+    status.update = update
+    return SHOWN
+
+
 async def exit_publish(miner):
     miner.twitch._state = State.EXIT
     with pytest.raises(ExitRequest):
@@ -245,13 +265,17 @@ async def exit_publish(miner):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("interrupt", [fail_publish, cancel_publish, exit_publish])
+@pytest.mark.parametrize("interrupt", [
+    fail_publish, cancel_publish, exit_publish,
+    *(pytest.param(partial(cancel_while_adding, done=i), id=f"cancel-at-{i}") for i in range(7)),
+])
 async def test_interrupted_publish_leaves_later_updates_working(interrupt):
     miner = make_miner()
     shown = await interrupt(miner)
     await drain()
 
     # The dashboard keeps every campaign the interrupted publish could still serialize.
+    assert miner.socket.inventory_events() == ["inventory_clear", "inventory_batch_update"]
     assert [campaign["id"] for campaign in miner.socket.client_view()] == shown
     await add_one(miner, "single-right-after")
     miner.socket.events.clear()
@@ -281,3 +305,16 @@ async def test_batch_carries_every_visible_campaign_as_add_campaign_serializes_i
     batches = [data for event, data in miner.socket.events if event == "inventory_batch_update"]
     expected = await as_added_one_by_one(miner.twitch.inventory)
     assert batches == [{"campaigns": expected}]
+
+
+@pytest.mark.asyncio
+async def test_reload_with_no_campaigns_left_empties_the_dashboard():
+    miner = make_miner()
+    await publish(miner, sample_campaigns(miner.twitch))
+    miner.socket.events.clear()
+
+    await publish(miner, [])
+
+    assert miner.socket.inventory_events() == ["inventory_clear", "inventory_batch_update"]
+    assert ("inventory_batch_update", {"campaigns": []}) in miner.socket.events
+    assert miner.socket.client_view() == []

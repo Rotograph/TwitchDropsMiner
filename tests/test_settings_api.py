@@ -5,7 +5,7 @@ import json
 import tempfile
 import unittest
 from collections import deque
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -217,6 +217,7 @@ class TestSettingsAPI(unittest.IsolatedAsyncioTestCase):
             (Path(directory) / "settings.json").write_text('{"priority_list_only": false}', encoding="utf-8")
             settings = Settings()
             self.assertEqual(settings.excluded_games, [])
+            self.assertEqual(settings.excluded_games_revision, 0)
             callback = MagicMock()
             manager = SettingsManager(AsyncMock(), settings, MagicMock(), on_change=callback)
             with patch.object(web_app, "gui_manager", SimpleNamespace(settings=manager)):
@@ -224,13 +225,22 @@ class TestSettingsAPI(unittest.IsolatedAsyncioTestCase):
                     SettingsUpdate(excluded_games=[" Alpha ", "ALPHA", "", "Beta"])
                 )
             self.assertEqual(response["settings"]["excluded_games"], ["Alpha", "Beta"])
+            self.assertEqual(response["settings"]["excluded_games_revision"], 1)
             self.assertEqual(Settings().excluded_games, ["Alpha", "Beta"])
             callback.assert_called_once_with()
 
             manager.update_settings({"excluded_games": ["Alpha", "Beta", "beta"]})
             callback.assert_called_once_with()
+            self.assertEqual(Settings().excluded_games_revision, 1)
+            with patch.object(settings, "save", side_effect=OSError), self.assertRaises(OSError):
+                manager.update_settings({"excluded_games": ["Rejected"]})
+            self.assertEqual(settings.excluded_games, ["Alpha", "Beta"])
+            self.assertEqual(settings.excluded_games_revision, 1)
+            callback.assert_called_once_with()
             manager.update_settings({"excluded_games": []})
             self.assertEqual(Settings().excluded_games, [])
+            self.assertEqual(Settings().excluded_games_revision, 2)
+            self.assertEqual(callback.call_count, 2)
 
     async def test_legacy_filter_request_is_echoed_without_changing_current_semantics(self):
         mock_broadcaster = AsyncMock()
@@ -286,6 +296,39 @@ class TestSettingsAPI(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("show_not_linked", filters)
         self.assertNotIn("show_not_linked", response_settings["inventory_filters"])
 
+    async def test_inventory_group_by_game_defaults_off_and_round_trips(self):
+        self.assertIs(default_settings["inventory_group_by_game"], False)
+        self.assertIs(SettingsUpdate(inventory_group_by_game=True).inventory_group_by_game, True)
+        with tempfile.TemporaryDirectory() as temp_dir:
+            settings_path = Path(temp_dir) / "settings.json"
+            with patch("src.config.settings.SETTINGS_PATH", settings_path):
+                # Settings files written before this option load with grouping off.
+                settings_path.write_text(json.dumps({"inventory_list_view": True}), encoding="utf-8")
+                settings = Settings()
+                self.assertIs(settings.inventory_group_by_game, False)
+                self.assertEqual(settings.inventory_group_by_game_revision, 0)
+                callback = MagicMock()
+                manager = SettingsManager(AsyncMock(), settings, MagicMock(), on_change=callback)
+                manager.update_settings({"games_to_watch": ["Selected", "Added elsewhere"]})
+                callback.reset_mock()
+                with patch.object(web_app, "gui_manager", SimpleNamespace(settings=manager)):
+                    response = await web_app.update_settings(SettingsUpdate(inventory_group_by_game=True))
+                await asyncio.sleep(0)
+                self.assertIs(response["settings"]["inventory_group_by_game"], True)
+                self.assertEqual(response["settings"]["inventory_group_by_game_revision"], 1)
+                self.assertEqual(Settings().games_to_watch, ["Selected", "Added elsewhere"])
+                self.assertIs(Settings().inventory_list_view, True)
+                manager.update_settings({"inventory_group_by_game": True})
+                self.assertEqual(Settings().inventory_group_by_game_revision, 1)
+                with patch.object(settings, "save", side_effect=OSError), self.assertRaises(OSError):
+                    manager.update_settings({"inventory_group_by_game": False})
+                self.assertIs(settings.inventory_group_by_game, True)
+                self.assertEqual(settings.inventory_group_by_game_revision, 1)
+                self.assertIs(Settings().inventory_group_by_game, True)
+                manager.update_settings({"inventory_group_by_game": False})
+                self.assertEqual(Settings().inventory_group_by_game_revision, 2)
+                callback.assert_not_called()
+
     async def test_settings_manager_networking(self):
         # Mock dependencies
         mock_broadcaster = AsyncMock()
@@ -339,6 +382,7 @@ class TestSettingsAPI(unittest.IsolatedAsyncioTestCase):
             "telegram_bot_token": "changed-token",
             "telegram_chat_id": "42",
             "inventory_list_view": True,
+            "inventory_group_by_game": True,
             "mining_benefits": {"BADGE": False},
             "allow_unlinked_campaigns": True,
             "priority_list_only": False,
@@ -404,6 +448,7 @@ class TestSettingsAPI(unittest.IsolatedAsyncioTestCase):
                 "telegram_chat_id": "42",
                 "inventory_filters": {"link_status": "linked"},
                 "inventory_list_view": True,
+                "inventory_group_by_game": True,
                 "mining_benefits": {"BADGE": False},
                 "mining_hours": {"mode": "range", "start": "08:00", "end": "17:00"},
                 "discord_webhook_url": "https://discord.com/api/webhooks/1/token",
@@ -513,7 +558,7 @@ async def test_maintenance_waits_after_loading_zero_refresh_interval(tmp_path, m
     path = tmp_path / "settings.json"
     path.write_text('{"minimum_refresh_interval_minutes": 0}', encoding="utf-8")
     monkeypatch.setattr("src.config.settings.SETTINGS_PATH", path)
-    now = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    now = datetime(2026, 1, 1, tzinfo=UTC)
     twitch = SimpleNamespace(
         settings=Settings(), _mnt_triggers=deque(), request_inventory_refresh=MagicMock(),
     )

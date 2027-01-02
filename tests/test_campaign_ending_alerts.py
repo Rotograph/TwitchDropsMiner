@@ -3,7 +3,7 @@
 import asyncio
 import json
 import subprocess
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
@@ -16,11 +16,12 @@ from src.services.discord_service import DiscordNotifier, _escape_embed
 from src.services.stream_selector import StreamSelector
 from src.services.telegram_service import TelegramNotifier
 from tests.javascript_helpers import NODE
-from tests.test_priority_fallback import _campaign as real_campaign, _drop, _settings
+from tests.test_priority_fallback import _campaign as real_campaign
+from tests.test_priority_fallback import _drop, _settings
 from tests.test_release_notifications import notification_javascript
 
 
-NOW = datetime.now(timezone.utc)
+NOW = datetime.now(UTC)
 WEBHOOK = "https://discord.com/api/webhooks/123/token"
 GAME = Game({"id": "1", "name": "Game <b>"})
 

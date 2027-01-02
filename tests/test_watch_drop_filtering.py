@@ -1,5 +1,5 @@
 import asyncio
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from types import MethodType, SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
@@ -203,11 +203,11 @@ def test_wanted_queue_hides_subscription_drops_and_sub_only_campaigns():
     assert len(result) == 1
     assert [campaign["id"] for campaign in result[0]["campaigns"]] == ["mixed"]
     assert [drop["name"] for drop in result[0]["campaigns"][0]["drops"]] == ["Watch"]
-    assert sub_only.can_earn_within(datetime.now(timezone.utc)) is False
+    assert sub_only.can_earn_within(datetime.now(UTC)) is False
 
 
 def test_wanted_queue_hides_only_individually_expired_drops():
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     campaign = _campaign(
         "mixed-timeframes",
         [
@@ -256,7 +256,7 @@ def test_wanted_queue_hides_only_individually_expired_drops():
 
 
 def test_wanted_queue_hides_campaign_when_all_individual_drops_expired():
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     campaign = _campaign(
         "expired",
         [

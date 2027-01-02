@@ -329,3 +329,86 @@ def test_a_forced_save_writes_within_the_interval(tmp_path):
     assert h.save({"a"}) is False  # the interval has not passed
     assert h.save({"a"}, force=True)
     assert json.loads(path.read_text())["channels"]["1"]["samples"][-1][1] == 6
+
+
+def polls(h, clock, count, step=10.0, channel=1, login="a"):
+    for _ in range(count):
+        h.watch(channel, login)
+        clock["mono"] += step
+
+
+def test_watch_time_counts_the_time_between_polls_per_channel():
+    h, clock = make()
+    polls(h, clock, 7)  # 6 steps of 10 seconds
+    assert (h.watched("a"), h.watching_for(1)) == (60, 60)
+    polls(h, clock, 1, channel=2, login="b")
+    assert (h.watched("b"), h.watching_for(2)) == (0, 0)
+    assert h.watched("c") is None and h.watching_for(3) == 0
+
+
+def test_parts_of_a_second_add_up():
+    h, clock = make()
+    polls(h, clock, 101, step=10.5)
+    assert h.watched("a") == 1050
+
+
+def test_a_pause_is_not_counted_and_a_long_one_starts_a_new_watch():
+    h, clock = make()
+    polls(h, clock, 4, step=10)  # 30 s, the next poll would be at 40
+    clock["mono"] += mod.WATCH_GAP_SECONDS - 10  # exactly the gap since the last poll
+    h.watch(1, "a")
+    assert h.watched("a") == h.watching_for(1) == 30 + mod.WATCH_POLL_SECONDS
+    clock["mono"] += mod.WATCH_GAP_SECONDS + 1
+    assert h.watching_for(1) == 0  # a new watch before its first poll, or failing polls
+    h.watch(1, "a")
+    assert (h.watched("a"), h.watching_for(1)) == (30 + mod.WATCH_POLL_SECONDS, 0)
+
+
+def test_watch_time_survives_a_restart_and_the_current_watch_starts_again(tmp_path):
+    path = tmp_path / "h.json"
+    h, clock = make(path)
+    polls(h, clock, 7)
+    assert h.save({"a"}, force=True)
+    again, clock = make(path)
+    assert (again.watched("a"), again.watching_for(1)) == (60, 0)
+    polls(again, clock, 4)
+    assert (again.watched("a"), again.watching_for(1)) == (90, 30)
+
+
+def test_watch_time_alone_is_saved_without_a_new_revision(tmp_path):
+    path = tmp_path / "h.json"
+    h, clock = make(path)
+    h.watch(1, "a")
+    assert h.save({"a"}, force=True)
+    revision = h.revision
+    polls(h, clock, 7)
+    assert h.revision == revision  # the dashboard does not get the whole history for it
+    assert h.save({"a"}, force=True)
+    assert json.loads(path.read_text())["channels"]["1"]["watched"] == 60
+
+
+@pytest.mark.parametrize("stored", [None, -1, True, 1.5, "60"])
+def test_an_entry_without_valid_watch_time_keeps_the_rest_and_counts_from_zero(tmp_path, stored):
+    path = tmp_path / "h.json"
+    entry = {"login": "a", "samples": [[1000, 5]], "gains": {}, "bets": {}}
+    if stored is not None:
+        entry["watched"] = stored
+    path.write_text(json.dumps({"version": 1, "user_id": 7, "channels": {"1": entry}}))
+    h, _ = make(path)
+    assert h.watched("a") == 0 and h.last_balance("a") == 5
+
+
+def test_another_account_starts_without_watch_time():
+    h, clock = make()
+    polls(h, clock, 7)
+    assert h.use_account(8)
+    h.watch(1, "a")
+    assert (h.watched("a"), h.watching_for(1)) == (0, 0)
+
+
+def test_a_renamed_channel_keeps_its_watch_time_at_the_next_save():
+    h, clock = make()
+    polls(h, clock, 7)
+    h.watch(1, "new")
+    h.save({"new"})
+    assert h.watched("new") == 70 and h.watched("a") is None

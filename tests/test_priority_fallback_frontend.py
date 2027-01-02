@@ -69,11 +69,64 @@ assert.equal(state.settings.games_to_watch, games, 'fallback must not extend the
 state.settings.priority_list_only = true;
 renderChannels();
 assert.deepEqual(names(), ['Watching', 'Selected']);
+const lastWantedTree = [{game_name:'ANOTHER GAME'}];
+state.settings.cross_game_rewards = ['BADGE'];
+renderChannels();
+assert.deepEqual(names(), ['Watching', 'Fallback', 'Selected']);
+assert.deepEqual(games, ['rust']);
+state.settings.cross_game_rewards = [];
 state.settings.games_to_watch = [];
 renderChannels();
 assert.equal(container.children.length, 4, 'an empty selected list keeps the existing all-games behavior');
 """,
     )
+
+
+def test_manual_game_preview_requires_explicit_channel_and_ignores_stale_results():
+    run_javascript(["showManualGames", "requestManualChannels"], DOM + r"""
+const elements = {};
+const document = {getElementById: id => elements[id] ||= new Element('select')};
+function Option(text, value) { this.textContent = String(text); this.value = String(value); }
+const state = {translations: {gui: {channels: {manual_excluded: 'Choose once', manual_unavailable: 'Try again'}}}};
+const calls = [];
+const games = [{id: 3, name: '<img src=x>'}];
+let fetch = async (path, options) => {
+    assert.equal(path, '/api/channels/manual');
+    calls.push(JSON.parse(options.body));
+    return {ok: true, json: async () => ({channels: [{id: 5, name: '<b>Example</b>'}]})};
+};
+(async () => {
+    showManualGames([]);
+    assert.equal(elements['manual-picker'].hidden, true);
+    showManualGames(games);
+    const game = elements['manual-game'], channel = elements['manual-channel'];
+    assert.equal(game.children[1].textContent, games[0].name);
+    assert.equal(elements['manual-label'].textContent, 'Choose once');
+    assert.deepEqual(calls, []);
+    game.value = '3';
+    await requestManualChannels(false);
+    assert.deepEqual(calls, [{game_id: 3}]);
+    assert.equal(channel.children[0].textContent, '<b>Example</b>');
+    assert.equal(elements['manual-choice'].hidden, false);
+    channel.value = '5';
+    await requestManualChannels(true);
+    assert.deepEqual(calls[1], {game_id: 3, channel_id: 5});
+    assert.equal(game.value, '');
+    assert.equal(elements['manual-choice'].hidden, true);
+    game.value = '3';
+    const pending = requestManualChannels(false);
+    showManualGames([]);
+    await pending;
+    assert.equal(elements['manual-picker'].hidden, true);
+    assert.equal(elements['manual-choice'].hidden, true);
+    showManualGames(games);
+    game.value = '3';
+    fetch = async () => { throw Error('secret'); };
+    await requestManualChannels(false);
+    assert.equal(elements['manual-result'].textContent, 'Try again');
+    assert.equal(game.disabled, false);
+})().catch(error => { console.error(error); process.exitCode = 1; });
+""")
 
 
 def test_autosave_sends_bounded_numbers_and_leaves_empty_fields_alone():
@@ -171,7 +224,6 @@ function renderChannels() { renderedModes.push(state.settings.priority_list_only
 function renderInventory() {}
 function updateGameTagsDisplay() {}
 function getInventoryFilters() { return {}; }
-function parseDropNameBlacklist() { return []; }
 function showToast(...args) { toasts.push(args); }
 """
 
@@ -255,7 +307,7 @@ def test_failed_priority_save_restores_confirmed_mode_and_shows_translated_error
 
 def test_unrelated_autosave_cannot_revert_priority_mode_save_in_flight():
     run_javascript(
-        ["saveSettings", "onPriorityModeChange", "updateSettingsUI", "toggleMiningHoursRange"],
+        ["saveSettings", "parseDropNameBlacklist", "onPriorityModeChange", "updateSettingsUI", "toggleMiningHoursRange"],
         PRIORITY_SETUP + r"""
 (async () => {
     state.settings.priority_list_only = true;
@@ -334,7 +386,7 @@ def test_priority_checkbox_defaults_checked_before_settings_load():
 
 def test_late_partial_save_reply_preserves_newer_watch_list():
     run_javascript(
-        ['onPriorityModeChange', 'saveSettings', 'updateSettingsUI', 'toggleMiningHoursRange'],
+        ['onPriorityModeChange', 'saveSettings', 'parseDropNameBlacklist', 'updateSettingsUI', 'toggleMiningHoursRange'],
         PRIORITY_SETUP + r"""
 (async()=>{
  updateSettingsUI({games_to_watch:['A','B'],priority_list_only:true},true);
@@ -356,26 +408,106 @@ def test_late_partial_save_reply_preserves_newer_watch_list():
     )
 
 
-def test_excluded_games_save_alone_and_report_a_failure():
+EXCLUSIONS_SETUP = PRIORITY_SETUP + r"""
+const box = document.getElementById('excluded-games');
+const snapshot = (names, revision) => ({games_to_watch: [...games], excluded_games: names, excluded_games_revision: revision});
+const response = (names, revision) => ({ok:true, json:async()=>({success:true, settings:snapshot(names, revision)})});
+const writes = [];
+updateSettingsUI(snapshot(['Alpha'], 1), true);
+state.translations.gui.auth = {request_failed: '<b>failed</b>'};
+"""
+
+
+@pytest.mark.parametrize("failure", ["http", "network", "rejected", "missing"])
+def test_excluded_games_save_alone_roll_back_and_recover_without_socket(failure):
     run_javascript(
-        ["parseDropNameBlacklist", "saveExcludedGames"],
-        r"""
-const assert = require('node:assert/strict');
-const input = {value: ' Alpha \r\n\nBeta: Part 2'};
-const document = {getElementById: id => id === 'excluded-games' ? input : null};
-const state = {settings: {games_to_watch: []}, translations: {gui: {auth: {request_failed: '<b>failed</b>'}}}};
-const errors = [];
-console.error = () => {};
-function reportSettingsError(target, message) { errors.push(message); }
-let fail = false; const writes = [];
-async function queueSettingsWrite(settings) { writes.push(settings); if (fail) throw new Error('settings_save_failed'); }
+        ["updateSettingsUI", "toggleMiningHoursRange", "saveListSetting", "parseDropNameBlacklist"],
+        EXCLUSIONS_SETUP + "\nconst failure = " + json.dumps(failure) + ";\n" + r"""
+global.fetch = async (url, options) => {
+    assert.equal(url, '/api/settings');
+    writes.push(JSON.parse(options.body));
+    if (writes.length > 1) return response(['Alpha', 'Beta: Part 2'], 2);
+    if (failure === 'network') throw new Error('offline');
+    if (failure === 'http') return {ok:false};
+    return {ok:true, json:async()=>({success:failure === 'missing', settings:{}})};
+};
 (async () => {
-    await saveExcludedGames();
-    assert.deepEqual(writes, [{excluded_games: ['Alpha', 'Beta: Part 2']}]);
-    assert.deepEqual(errors, []);
-    fail = true;
-    await saveExcludedGames();
-    assert.deepEqual(errors, ['<b>failed</b>']);
+    box.value = 'Bad';
+    await saveListSetting('excluded_games');
+    assert.deepEqual(toasts, [['<b>failed</b>', 'error']]);
+    assert.equal(box.value, 'Alpha');
+    assert.deepEqual(state.settings.excluded_games, ['Alpha']);
+    box.value = ' Alpha \r\n\nBeta: Part 2\nALPHA';
+    await saveListSetting('excluded_games');
+    assert.deepEqual(writes, [{excluded_games:['Bad']}, {excluded_games:['Alpha', 'Beta: Part 2', 'ALPHA']}]);
+    assert.equal(box.value, 'Alpha\nBeta: Part 2');
+    assert.deepEqual(state.settings.excluded_games, ['Alpha', 'Beta: Part 2']);
+    assert.equal(toasts.length, 1);
+})().catch(error => { console.error(error); process.exitCode = 1; });
+""",
+    )
+
+
+def test_unedited_focused_exclusions_follow_reconnect_and_ignore_old_snapshots():
+    run_javascript(
+        ["updateSettingsUI", "toggleMiningHoursRange", "saveListSetting", "parseDropNameBlacklist"],
+        EXCLUSIONS_SETUP + r"""
+(async () => {
+    document.activeElement = box;
+    updateSettingsUI(snapshot(['Reconnected'], 2), true);
+    assert.equal(box.value, 'Reconnected');
+    box.value += '\nMore';
+    global.fetch = async (url, options) => {
+        writes.push(JSON.parse(options.body));
+        updateSettingsUI(snapshot(['Another tab'], 4), true);
+        return response(['Reconnected', 'More'], 3); // earlier write arrives after newer socket
+    };
+    await saveListSetting('excluded_games');
+    assert.deepEqual(writes, [{excluded_games:['Reconnected', 'More']}]);
+    updateSettingsUI(snapshot(['Reconnected'], 2), true);
+    updateSettingsUI(snapshot(['Alpha'], 1));
+    assert.deepEqual(state.settings.excluded_games, ['Another tab']);
+    assert.equal(box.value, 'Another tab');
+})().catch(error => { console.error(error); process.exitCode = 1; });
+""",
+    )
+
+
+def test_queued_exclusion_saves_and_newer_drafts_survive_success_and_failure():
+    run_javascript(
+        ["updateSettingsUI", "toggleMiningHoursRange", "saveListSetting", "parseDropNameBlacklist"],
+        EXCLUSIONS_SETUP + r"""
+(async () => {
+    let finish;
+    global.fetch = async (url, options) => {
+        writes.push(JSON.parse(options.body));
+        return new Promise(resolve => { finish = resolve; });
+    };
+    box.value = 'First';
+    const first = saveListSetting('excluded_games');
+    box.value = 'Second';
+    const second = saveListSetting('excluded_games');
+    await new Promise(setImmediate);
+    assert.deepEqual(writes, [{excluded_games:['First']}]);
+    finish(response(['First'], 2));
+    await first;
+    await new Promise(setImmediate);
+    assert.equal(box.value, 'Second');
+    assert.deepEqual(writes[1], {excluded_games:['Second']});
+    box.value = 'Still typing';
+    updateSettingsUI(snapshot(['Remote'], 3), true);
+    finish({ok:false});
+    await second;
+    assert.equal(box.value, 'Still typing');
+    assert.deepEqual(state.settings.excluded_games, ['Remote']);
+    global.fetch = async () => ({ok:false});
+    await saveListSetting('excluded_games');
+    assert.equal(box.value, 'Remote', 'a rejected edit restores the newest confirmed list');
+    global.fetch = async () => response([], 4);
+    box.value = '';
+    await saveListSetting('excluded_games');
+    assert.deepEqual(state.settings.excluded_games, []);
+    assert.equal(box.value, '');
 })().catch(error => { console.error(error); process.exitCode = 1; });
 """,
     )
@@ -383,7 +515,7 @@ async function queueSettingsWrite(settings) { writes.push(settings); if (fail) t
 
 def test_settings_update_shows_excluded_games_and_autosave_never_sends_them():
     run_javascript(
-        ["updateSettingsUI", "toggleMiningHoursRange", "saveSettings"],
+        ["updateSettingsUI", "toggleMiningHoursRange", "saveSettings", "parseDropNameBlacklist"],
         PRIORITY_SETUP + r"""
 (async () => {
     const box = document.getElementById('excluded-games');
@@ -391,6 +523,7 @@ def test_settings_update_shows_excluded_games_and_autosave_never_sends_them():
     assert.equal(box.value, 'Alpha\nBeta');
     updateSettingsUI({games_to_watch: [], excluded_games: ['Alpha']});
     assert.equal(box.value, 'Alpha\nBeta', 'a late reply to another save must not restore an old list');
+    assert.deepEqual(state.settings.excluded_games, ['Alpha', 'Beta']);
     let body;
     global.fetch = async (url, options) => {
         body = JSON.parse(options.body);
@@ -414,17 +547,15 @@ assert.equal(box.value, 'Alpha\nBeta: Part');
 
 
 def test_saving_before_settings_load_does_not_clear_the_mining_list():
-    run_javascript(["parseDropNameBlacklist", "saveExcludedGames", "applyGameWatchEdit", "queueSettingsWrite"], r"""
+    run_javascript(["parseDropNameBlacklist", "saveListSetting"], r"""
 const assert = require('node:assert/strict');
 const document = {getElementById: () => ({value: 'Alpha'})};
 const state = {settings: {}, translations: {}};
-const gameWatchWrites = {confirmed: null, draft: [], pending: [], tail: Promise.resolve(), revision: 0};
-function renderGamesToWatch() {} function renderChannels() {} function renderInventory() {}
 function reportSettingsError() {}
 let body;
 global.fetch = async (url, options) => { body = JSON.parse(options.body);
     return {ok: true, json: async () => ({success: true, settings: {games_to_watch: body.games_to_watch}})}; };
-saveExcludedGames().then(() => { assert.notDeepEqual(body?.games_to_watch, []); })
+saveListSetting('excluded_games').then(() => { assert.equal(body, undefined); })
     .catch(error => { console.error(error); process.exitCode = 1; });
 """)
 

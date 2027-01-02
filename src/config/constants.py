@@ -162,6 +162,9 @@ class GQLRawQuery(JsonType):
 class WebsocketTopic:
     """Represents a websocket topic subscription."""
 
+    # A channel points event of idle watching: subscribed apart from the topics drop mining needs.
+    optional: bool = False
+
     def __init__(
         self,
         category: Literal["User", "Channel"],

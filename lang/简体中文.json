@@ -146,7 +146,10 @@
             "show_preview": "显示缩略图",
             "hide_preview": "隐藏缩略图",
             "preview_off": "缩略图已关闭",
-            "preview_help": "加载 Twitch 缩略图会消耗额外流量。每次加载页面时默认关闭。"
+            "preview_help": "加载 Twitch 缩略图会消耗额外流量。每次加载页面时默认关闭。",
+            "manual_excluded": "临时观看已排除的游戏",
+            "manual_watch": "观看",
+            "manual_unavailable": "频道暂不可用。请检查挖取时段和暂停状态后重试。"
         },
         "inventory": {
             "status": {
@@ -166,6 +169,10 @@
             "skipped_drops": "已跳过 {count} 个",
             "ignored_keyword_reason": "因关键词而忽略：{keyword}",
             "ignored_precondition_reason": "因依赖 {drop} 而忽略",
+            "ignored_campaign_reason": "已忽略，因为你忽略了此活动",
+            "ignore_campaign": "忽略活动",
+            "unignore_campaign": "挖掘此活动",
+            "ignore_campaign_error": "无法更新已忽略的活动。请重试。",
             "skipped_branch_reason": "已跳过，因为没有可挖取的奖励依赖此掉落。",
             "reward_grants": "已获得次数: {count}",
             "filters": {
@@ -191,7 +198,9 @@
             "add_game_error": "无法保存挖掘列表，请重试。",
             "link_account": "关联账号",
             "card_view": "卡片视图",
-            "list_view": "列表视图"
+            "list_view": "列表视图",
+            "group_by_game": "按游戏分组",
+            "group_campaigns": "{count} 个活动"
         },
         "settings": {
             "general": {
@@ -205,9 +214,9 @@
             "reload": "刷新",
             "games_to_watch": "挖掘列表",
             "games_help": "选择要观看的游戏。顺序很重要 - 拖动以重新排序优先级（顶部 = 最高优先级）。",
-            "priority_list_only": "仅优先列表（仅挖掘所选游戏）",
+            "priority_list_only": "仅优先列表",
             "excluded_games": "排除的游戏",
-            "excluded_games_help": "每行输入一个完整的游戏名称。关闭“仅优先列表”时，不会自动挖掘这些游戏。挖掘列表中的游戏仍会被挖掘。",
+            "excluded_games_help": "每行输入一个完整的游戏名称。系统会自动跳过这些游戏，但挖掘列表中的游戏除外。",
             "priority_list_only_save_error": "无法保存游戏优先级选项，请重试。",
             "search_games": "搜索游戏...",
             "select_linked": "选择已关联",
@@ -269,6 +278,11 @@
             "allow_unlinked_campaigns": "允许挖掘显示为“未关联”的活动",
             "allow_unlinked_campaigns_warning": "警告：此选项仅跳过 TDM 的账号关联检查。它不会关联账号，也不保证 Twitch 进度、领取成功或游戏内奖励。TDM 可能显示估算的分钟数。请检查 Twitch 的 Drops 库存，并关联正确的游戏账号以接收奖励。",
             "allow_unlinked_campaigns_save_error": "无法保存账号关联挖掘选项，请重试。",
+            "preferred_channels": "偏好主播",
+            "preferred_channels_help": "每行输入一个 Twitch 登录名，最多 20 个。优先级和可获掉宝相同时，优先选择排在前面的可用主播。",
+            "preferred_channels_invalid": "最多输入 20 个 Twitch 登录名。每个登录名最多 25 个字符，只能包含英文字母、数字和下划线。",
+            "preferred_stream_tags": "偏好语言或标签",
+            "preferred_stream_tags_help": "每行输入一个语言代码或标签，例如 zh、中文或 MMORPG。先比较主播顺序，再优先选择匹配任意一项的直播。",
             "prefer_followed_channels": "优先观看我关注的频道",
             "prefer_followed_channels_help": "当直播频道的优先级相同、可获得的掉宝也相同时，优先观看你在 Twitch 上关注的频道。",
             "prefer_followed_channels_save_error": "无法保存关注频道选项。请重试。",
@@ -336,6 +350,9 @@
                 "test_connection": "测试连接"
             },
             "reward_priority_title": "奖励类型",
+            "cross_game_rewards_title": "挖掘列表外的奖励",
+            "cross_game_rewards_help": "开启“仅优先列表”后，先挖掘列表中的游戏，再跨游戏挖掘下方选中的奖励。上方已关闭的类型、排除的游戏和账号关联限制仍然有效。",
+            "cross_game_rewards_error": "无法保存跨游戏奖励设置，请重试。",
             "reward_priority_enable": "按此顺序优先奖励类型",
             "reward_priority_rank": "{type}的位置",
             "reward_priority_not_mined": "不挖取",
@@ -493,6 +510,8 @@
             "col_live": "状态",
             "col_balance": "余额",
             "col_last_gain": "最近获得",
+            "col_watched": "观看时长",
+            "watching_for": "已连续观看 {time}",
             "live": "直播中",
             "offline": "离线",
             "no_channels": "列表中没有频道。请在设置 > 积分中添加频道。",
@@ -519,7 +538,7 @@
             "watch_slots": "同时观看的频道数",
             "watch_slots_one": "一个：掉宝或挂机观看",
             "watch_slots_two": "两个：在掉宝旁挂机观看",
-            "watch_slots_help": "选两个时，挖掘掉宝期间也会挂机观看：在掉宝频道之外再观看列表中的一个频道。第二个位置只使用掉宝无法使用且其直播未列出 TDM 正在挖掘且仍有掉宝可获得的游戏的任何活动的列表频道，因此掉宝挖掘保留自己的频道。这会使视频流量翻倍。尚未实际测试。",
+            "watch_slots_help": "选两个时，挖掘掉宝期间也会挂机观看：在掉宝频道之外再观看列表中的一个频道。第二个位置只使用掉宝无法使用且其直播未列出 TDM 正在挖掘且仍有掉宝可获得的游戏的任何活动的列表频道，因此掉宝挖掘保留自己的频道。没有可挖掘的内容时，会同时观看列表中的两个频道。这会使视频流量翻倍。尚未实际测试。",
             "side_watching": "观看中（第二个位置）",
             "side_idle_status": "已启用，但第二个位置没有观看任何频道：{reasons}",
             "side_reason_count": "{reason}：{count}",
@@ -720,7 +739,8 @@
             "side_stopped": "第二个位置停止观看 {channel}（{reason}）",
             "side_idle": "第二个位置没有观看任何频道：列表中 {count} 个频道（{reasons}）",
             "side_idle_none_live": "第二个位置没有观看任何频道：列表中没有频道在直播",
-            "side_again": "第二个位置再次观看 {channel}"
+            "side_again": "第二个位置再次观看 {channel}",
+            "watch_unpaid": "在 {channel} 观看 {minutes} 分钟，Twitch 未发放观看积分"
         }
     }
 }

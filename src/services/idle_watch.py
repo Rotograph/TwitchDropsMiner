@@ -4,7 +4,8 @@ or, with watch_slots 2, on a second watch next to drop mining (side mode).
 
 Each live listed channel gets one streak visit per broadcast (and up to RECOVERY_VISITS more
 when a full visit got no streak bonus), otherwise the first live listed channel in priority
-order is watched for channel points.
+order is watched for channel points. With watch_slots 2 main mode watches the next one in that
+order too, in the second slot.
 """
 
 from __future__ import annotations
@@ -33,7 +34,7 @@ from src.config.settings import ChannelOptionSettings
 from src.exceptions import ExitRequest, GQLException, GQLServerError, MinerException, RequestInvalid
 from src.i18n import _
 from src.models.channel import DROPS_READ_TIMEOUT, READ_ERRORS, STREAM_CHECK_TIMEOUT, Channel
-from src.services.bet_log import BetLog
+from src.services.bet_log import BetLog, PredictionLog
 from src.services.chat_presence import ChatPresence
 from src.services.idle_points import PointsReader, WatchPriority
 from src.services.points_common import DispatchGuard, error_code
@@ -77,6 +78,10 @@ SIDE_REASONS = (
 )
 STREAK_REASON = "WATCH_STREAK"
 CLAIM_REASON = "CLAIM"
+# the gains that prove Twitch credits a watch; WATCH comes about every 5 minutes
+WATCH_REASONS = ("WATCH", STREAK_REASON)
+# warn after this much counted watch time on a broadcast without one: about three missed payouts
+UNPAID_SECONDS = 900
 # tick retries of a failed bonus claim per watched channel; after them claim-available retries it
 CLAIM_RETRIES = 2
 # a claim runs inside the tick and the client retries server errors without end
@@ -115,7 +120,7 @@ class Visit:
 class IdleWatchService:
     def __init__(
         self, twitch: Twitch, visits_path: Path | None = None, history_path: Path | None = None,
-        bets_path: Path | None = None,
+        bets_path: Path | None = None, predictions_path: Path | None = None,
     ) -> None:
         self._twitch = twitch
         # visits_path keeps the finished visits and the share keys (used up, or refused with their try
@@ -123,10 +128,11 @@ class IdleWatchService:
         # first account that idle watches)
         self._visits_path = visits_path
         self._account: int | None = None
-        # balance samples, gains and bet results of the listed channels, saved separately
+        # balance samples, gains, bet results and watch time of the listed channels, saved separately
         self.history = PointsHistory(history_path)
         # every bet with its outcome; before PointsEvents, whose predictions use it
         self.bet_log = BetLog(bets_path)
+        self.prediction_log = PredictionLog(predictions_path)
         # broadcast id -> channel id of finished visits
         self.visited: dict[int, int] = {}
         # in memory only, for restarts: channel id -> (broadcast id, time, Channel) when pick() last saw it
@@ -175,7 +181,7 @@ class IdleWatchService:
         self._claimed: set[str] = set()
         # claim ids with a request in flight, so a repeated message does not send twice
         self._claiming: set[str] = set()
-        # counts auth changes: a request queued under an earlier login is not sent
+        # counts auth changes and pauses: a request queued before one is not sent
         self._logins = 0
         # the last claim on the watched channel failed; the tick reads its points again, at most
         # CLAIM_RETRIES times until a claim succeeds or the channel changes
@@ -184,13 +190,15 @@ class IdleWatchService:
         # watch streak share check: last read, early-check request
         self._share_checked: float | None = None
         self._share_now = False
+        # channel id -> (broadcast id, its counted watch seconds at the last payout, None once warned)
+        self._paid: dict[int, tuple[int | None, int | None]] = {}
         # the channel the loop chose to watch, and the visit it last announced
         self.watched: Channel | None = None
         self._last_visit: Visit | None = None
         # "main": the loop runs in IDLE and drives the client's watch; "side" (watch_slots 2): it runs
         # next to drop mining and its pick is watched by the side watcher, never by the client
         self.mode = "main"
-        # the side watcher: the channel it watches and its task
+        # the side watcher: the channel it watches (side mode: the pick; main mode: the second pick) and its task
         self.side_channel: Channel | None = None
         self._side_task: asyncio.Task[None] | None = None
         # broadcast id -> (ids of the campaigns AvailableDrops listed on it, read time, campaign names),
@@ -276,6 +284,10 @@ class IdleWatchService:
         answer = self._side_drops.get(channel.broadcast_id or 0)
         return self._drops_reason(channel) is None and answer is not None and not self._blocking(channel, answer[0])
 
+    def _second_may_watch(self, channel: Channel) -> bool:
+        """Whether the second slot may watch channel now; in main mode nothing is mined, so no campaign blocks."""
+        return self.side_candidate(channel) if self.side else self._drops_reason(channel) is None
+
     def _blocking(self, channel: Channel, campaign_ids: tuple[str, ...]) -> bool:
         """Whether a listed campaign may take drop progress TDM wants: one for a game in wanted_games with a
         drop TDM can still earn. Judged at each check, since wanted_games changes at each inventory reload.
@@ -286,9 +298,11 @@ class IdleWatchService:
         # shortcut: after "clear cache" _campaigns and wanted_games stay empty until the inventory reload
         # ends, so nothing blocks in that window; upgrade if a side watch on a mined game's stream shows up live
         tw = self._twitch
+        # a hand-picked excluded game is mined although it is not in wanted_games
+        wanted = [*tw.wanted_games, getattr(tw, "_manual_excluded_game", None)]
         return any(
             (campaign := tw._campaigns.get(campaign_id)) is not None
-            and campaign.game in tw.wanted_games
+            and campaign.game in wanted
             and not campaign.game.is_special()
             and campaign.can_earn(channel, ignore_channel_status=True)
             for campaign_id in campaign_ids
@@ -385,6 +399,8 @@ class IdleWatchService:
         if paused == self.points_paused:
             return
         self.points_paused = paused
+        if paused:
+            self.withdraw()
         logger.info("Channel points %s", "paused" if paused else "resumed")
         self._twitch.gui.points.paused_changed(paused)
         if paused and not self.active:
@@ -465,11 +481,13 @@ class IdleWatchService:
         try:
             while (
                 (channel := self.side_channel) is not None and channel.id == channel_id
-                and tw.is_mining_time() and channel.online and not channel.banned and self.side_candidate(channel)
+                and tw.is_mining_time() and channel.online and not channel.banned and self._second_may_watch(channel)
             ):
                 stream = channel._stream
                 started = time.monotonic()
                 succeeded = await channel.send_watch(side=True)
+                if succeeded:
+                    self.record_watched(channel)
                 await asyncio.sleep(max(0, SIDE_WATCH_SECONDS - (time.monotonic() - started)))
                 if not succeeded and stream is not None and channel._watch_current(stream, side=True):
                     # an ended broadcast fails here even if its stream-down event was lost
@@ -486,7 +504,10 @@ class IdleWatchService:
     def _log_side_stop(self) -> None:
         """Log why the side watch of side_channel ends; an end without a reason (the watch raised) logs nothing."""
         channel = self.side_channel
-        if channel is not None and (reason := self._side_reason(channel)) is not None:
+        reason = None if channel is None else self._side_reason(channel)
+        if not self.side and reason in ("campaign", "check_failed", "not_checked"):
+            reason = None  # main mode mines nothing and reads no campaigns
+        if channel is not None and reason is not None:
             self._side_stop_logged = channel.id
             logger.info("Second slot stopped watching %s: %s", channel.name, reason)
             self._twitch.gui.points.log("side_stopped", channel=channel.name, reason=self._reason_text(reason))
@@ -524,6 +545,7 @@ class IdleWatchService:
         # the id is None here: the list blanks until the next login sends the new account's bets
         self._twitch.gui.points.refresh_bets()
         self._claimed.clear()
+        self._paid.clear()
         self._claim_failed = False
         self._claim_retries = 0
         self._share_checked = None
@@ -531,6 +553,12 @@ class IdleWatchService:
         self._skipped.clear()
         self._ban_ends.clear()
         self._seen_list = None
+
+    def withdraw(self) -> None:
+        """Never send the points requests queued so far, also when a resume comes before their turn."""
+        self._logins += 1
+        # the next tick reads the points again, so a withdrawn bonus claim is made then
+        self._claim_failed = self._claim_failed or bool(self._claiming)
 
     def poke(self) -> None:
         self._wake.set()
@@ -753,6 +781,9 @@ class IdleWatchService:
                 key = "recovery_visit_started" if self.visit.recovery else "visit_started"
                 self._twitch.gui.points.log(key, channel=name)
             self._last_visit = self.visit
+        if not self.side:
+            # no await up to the first slot's switch below, so the side watcher never sees its channel in both slots
+            self._watch_second(self._pick_second(live, channel))
         if channel is None:
             self.watched = None
             self._unwatch()
@@ -797,6 +828,16 @@ class IdleWatchService:
         await self.share_streaks()
         self._twitch.gui.points.refresh()
         return False
+
+    def _watch_second(self, channel: Channel | None) -> None:
+        """Put channel in the second slot in main mode; the same channel keeps its watch, also as a new object."""
+        current = self.side_channel
+        if channel is None:
+            self._side_stop()
+        elif current is not None and current.id == channel.id:
+            self.side_channel = channel
+        else:
+            self._side_start(channel)
 
     def _watching(self, channel: Channel) -> bool:
         """Whether the loop's watch is on channel: the client's watch in main mode, the side watcher's in side mode."""
@@ -883,7 +924,8 @@ class IdleWatchService:
         """Send op (or a batch); failures are logged as one warning without the response body."""
         name = name or op["operationName"]  # type: ignore[index,call-overload]
         try:
-            response = await (self._send_split(op) if isinstance(op, list) else self._twitch.gql_request(op))
+            with private_gql_discovery():
+                response = await (self._send_split(op) if isinstance(op, list) else self._twitch.gql_request(op))
         except (ExitRequest, RequestInvalid):
             raise
         except (MinerException, aiohttp.ClientError, TimeoutError) as exc:
@@ -1208,6 +1250,39 @@ class IdleWatchService:
         if channel.login in self._twitch.settings.idle_channels:
             self.history.sample(channel.id, channel.login, balance)
 
+    def record_watched(self, channel: Channel) -> None:
+        """Count a successful watch poll of a listed channel, in either slot, mined for drops or not."""
+        tw = self._twitch
+        account = tw.logged_in_user_id()
+        if account is None or not tw.settings.idle_channels:
+            return
+        if channel.login in tw.settings.idle_channels:
+            # a watch can come before idle watching ever starts
+            if self.history.use_account(account):
+                tw.gui.points.refresh_history(force=True)
+            self.history.watch(channel.id, channel.login)
+            self._check_paid(channel)
+            if not self.active:
+                # the idle loop's tick saves while it runs
+                self.history.save(tw.settings.idle_channels)
+        # also for an unlisted channel: the watch may just have left a listed one
+        tw.gui.points.refresh()
+
+    def _check_paid(self, channel: Channel) -> None:
+        """Warn once per broadcast when Twitch accepts the watch of a listed channel but pays nothing for it."""
+        total = self.history.watched(channel.login)
+        if total is None:
+            return
+        broadcast, paid = self._paid.get(channel.id, (None, None))
+        # a lower total: the channel left the list and came back, which starts its history again
+        if channel.id not in self._paid or broadcast != channel.broadcast_id or (paid is not None and total < paid):
+            self._paid[channel.id] = (channel.broadcast_id, total)
+        elif paid is not None and total - paid >= UNPAID_SECONDS:
+            self._paid[channel.id] = (broadcast, None)
+            minutes = UNPAID_SECONDS // 60
+            logger.warning("No watch points from Twitch on %s in %d minutes of watching", channel.name, minutes)
+            self._twitch.gui.points.log("watch_unpaid", channel=channel.name, minutes=minutes)
+
     def listed(self, channel_id: str) -> Channel | None:
         """The tracked channel with this id, if its login is in the idle list."""
         listed = set(self._twitch.settings.idle_channels)
@@ -1241,6 +1316,9 @@ class IdleWatchService:
         reason = gain.get("reason_code") if isinstance(gain, dict) else None
         points = balance.get("balance") if isinstance(balance, dict) else None
         total = gain.get("total_points") if isinstance(gain, dict) else None
+        if reason in WATCH_REASONS:
+            # the next poll starts a new count
+            self._paid.pop(int(channel_id), None)
         # Twitch reports every gain of the account (drop mining, another device, outside mining hours): the
         # history counts them all, so the History total follows the balance and not only idle watching;
         # the account is set here too, since a gain can come before idle watching ever starts
@@ -1279,6 +1357,10 @@ class IdleWatchService:
             self._share_now = wake = True
             # the streak counted: no recovery visit for this channel's stream
             self._recovery = {b: r for b, r in self._recovery.items() if str(r[0]) != channel_id}
+            if listed.broadcast_id is not None:
+                # and no first visit when another watch earned it (the second slot, drop mining)
+                self.visited[listed.broadcast_id] = listed.id
+                self._finished[listed.id] = listed.broadcast_id
         visit = self.visit
         if reason == STREAK_REASON and visit is not None and str(visit.channel_id) == channel_id:
             visit.done = wake = True
@@ -1363,9 +1445,7 @@ class IdleWatchService:
         self.visited = dict(kept[-IDLE_VISITS_KEPT:])
         recovery = [(b, r) for b, r in self._recovery.items() if r[0] not in unlisted and ids.get(r[0], b) == b]
         self._recovery = dict(recovery[-IDLE_VISITS_KEPT:])
-        options = settings.idle_channel_options
-        favorites = [login for login, item in options.items() if item.get("favorite")]
-        order = WatchPriority.order(live, settings.idle_priority, self.balances, self.multipliers, favorites)
+        order = self._order(live)
         visitors = [c for c in order if self.option(c, "idle_streak_first")]
         for channel in visitors:
             if ids[channel.id] not in self.visited:
@@ -1379,8 +1459,26 @@ class IdleWatchService:
                     self._recovery[ids[channel.id]] = (channel.id, entry[1] + 1, entry[2])
                     self.visit = Visit(channel.id, ids[channel.id], now, recovery=True)
                     return channel
-        stay = WatchPriority.stayable(order, options, self.balances)
-        return WatchPriority.first(stay, self.watched, settings.idle_priority, self.balances, favorites)
+        return self._stay(order, self.watched)
+
+    def _favorites(self) -> list[str]:
+        return [login for login, item in self._twitch.settings.idle_channel_options.items() if item.get("favorite")]
+
+    def _order(self, live: list[Channel]) -> list[Channel]:
+        mode = self._twitch.settings.idle_priority
+        return WatchPriority.order(live, mode, self.balances, self.multipliers, self._favorites())
+
+    def _stay(self, order: list[Channel], current: Channel | None) -> Channel | None:
+        """The channel of order to watch for points after the visits."""
+        settings = self._twitch.settings
+        stay = WatchPriority.stayable(order, settings.idle_channel_options, self.balances)
+        return WatchPriority.first(stay, current, settings.idle_priority, self.balances, self._favorites())
+
+    def _pick_second(self, live: list[Channel], first: Channel | None) -> Channel | None:
+        """Main mode's second slot with watch_slots 2: the next channel to watch for points besides first."""
+        if first is None or self._twitch.settings.watch_slots != 2:
+            return None
+        return self._stay(self._order([c for c in live if c is not first]), self.side_channel)
 
     def _note_recovery(self, visit: Visit, full: bool, now: float) -> None:
         """Book an ended visit for streak recovery: a full first visit without the bonus earns recovery visits."""
@@ -1420,12 +1518,15 @@ class IdleWatchService:
                     raise
                 except GQLException:
                     answers.append(None)  # the caller logs the skip
+            if all(answer is None for answer in answers):
+                raise  # no entry got through (a rate limit, an empty reply): the whole request failed
             return answers
         return response if isinstance(response, list) else [response]
 
     async def _lookup(self, batch: list[str]) -> Sequence[JsonType | None]:
         ops: list[GQLRequest] = [GQL_OPERATIONS["GetStreamInfo"].with_variables({"channel": n}) for n in batch]
-        return await self._send_split(ops)
+        with private_gql_discovery():
+            return await self._send_split(ops)
 
     async def _check_drops(self, channels: list[Channel]) -> None:
         """Set the drops flag of new live channels from AvailableDrops (False when the read fails) and

@@ -146,7 +146,10 @@
             "show_preview": "Vorschaubild anzeigen",
             "hide_preview": "Vorschaubild ausblenden",
             "preview_off": "Vorschaubild ist aus",
-            "preview_help": "Lädt Twitch-Vorschaubilder und verbraucht zusätzliche Bandbreite. Bei jedem Laden der Seite ausgeschaltet."
+            "preview_help": "Lädt Twitch-Vorschaubilder und verbraucht zusätzliche Bandbreite. Bei jedem Laden der Seite ausgeschaltet.",
+            "manual_excluded": "Ein ausgeschlossenes Spiel einmal ansehen",
+            "manual_watch": "Ansehen",
+            "manual_unavailable": "Kanal nicht verfügbar. Prüfe die Mining-Zeiten und ob das Mining pausiert ist. Versuche es dann erneut."
         },
         "inventory": {
             "status": {
@@ -166,6 +169,10 @@
             "skipped_drops": "{count} übersprungen",
             "ignored_keyword_reason": "Wegen Schlüsselwort ignoriert: {keyword}",
             "ignored_precondition_reason": "Ignoriert, weil dieser Drop von {drop} abhängt",
+            "ignored_campaign_reason": "Ignoriert, weil du diese Kampagne ignorierst",
+            "ignore_campaign": "Kampagne ignorieren",
+            "unignore_campaign": "Diese Kampagne minen",
+            "ignore_campaign_error": "Die ignorierte Kampagne konnte nicht aktualisiert werden. Versuche es erneut.",
             "skipped_branch_reason": "Übersprungen, weil keine erspielbare Belohnung von diesem Drop abhängt.",
             "reward_grants": "Anzahl erhalten: {count}",
             "filters": {
@@ -191,7 +198,9 @@
             "add_game_error": "Mining-Liste konnte nicht gespeichert werden. Erneut versuchen.",
             "link_account": "Konto verknüpfen",
             "card_view": "Kartenansicht",
-            "list_view": "Listenansicht"
+            "list_view": "Listenansicht",
+            "group_by_game": "Nach Spiel gruppieren",
+            "group_campaigns": "{count} Kampagnen"
         },
         "settings": {
             "general": {
@@ -206,9 +215,9 @@
             "reload_campaigns": "Kampagnen neu laden",
             "games_to_watch": "Mining-Liste",
             "games_help": "Wählen Sie Mining-Liste aus. Die Reihenfolge ist wichtig - ziehen Sie, um die Priorität zu ändern (oben = höchste Priorität).",
-            "priority_list_only": "Nur Prioritätsliste (nur ausgewählte Spiele minen)",
+            "priority_list_only": "Nur Prioritätsliste",
             "excluded_games": "Ausgeschlossene Spiele",
-            "excluded_games_help": "Geben Sie einen vollständigen Spielnamen pro Zeile ein. Wenn „Nur Prioritätsliste“ ausgeschaltet ist, werden diese Spiele nicht automatisch gemint. Spiele in der Mining-Liste werden weiterhin gemint.",
+            "excluded_games_help": "Geben Sie einen vollständigen Spielnamen pro Zeile ein. Diese Spiele werden automatisch übersprungen, sofern sie nicht auf der Mining-Liste stehen.",
             "priority_list_only_save_error": "Die Spielpriorität konnte nicht gespeichert werden. Bitte erneut versuchen.",
             "search_games": "Spiele suchen...",
             "select_linked": "Verknüpfte auswählen",
@@ -269,6 +278,11 @@
             "allow_unlinked_campaigns": "Mining für als nicht verknüpft gemeldete Kampagnen erlauben",
             "allow_unlinked_campaigns_warning": "Warnung: Dies umgeht nur TDMs Prüfung der Kontoverknüpfung. Es verknüpft keine Konten und garantiert weder Twitch-Fortschritt noch das Einfordern oder die Lieferung von Spielbelohnungen. TDM kann geschätzte Minuten anzeigen. Prüfe dein Twitch-Drops-Inventar und verknüpfe das richtige Spielkonto, um Belohnungen zu erhalten.",
             "allow_unlinked_campaigns_save_error": "Die Mining-Einstellung zur Kontoverknüpfung konnte nicht gespeichert werden. Bitte versuche es erneut.",
+            "preferred_channels": "Bevorzugte Kanäle",
+            "preferred_channels_help": "Gib bis zu 20 Twitch-Anmeldenamen ein, einen pro Zeile. Bei gleicher Priorität und gleichen Drops wird der erste verfügbare Kanal gewählt.",
+            "preferred_channels_invalid": "Gib bis zu 20 Twitch-Anmeldenamen mit je höchstens 25 Zeichen ein. Erlaubt sind nur Buchstaben A–Z, Ziffern und Unterstriche.",
+            "preferred_stream_tags": "Bevorzugte Sprachen oder Tags",
+            "preferred_stream_tags_help": "Gib pro Zeile einen Sprachcode oder Tag ein, etwa de, Deutsch oder MMORPG. Nach der Kanalreihenfolge zählt jede Übereinstimmung.",
             "prefer_followed_channels": "Gefolgte Kanäle bevorzugen",
             "prefer_followed_channels_help": "Bei gleicher Priorität und denselben Drops werden Live-Kanäle bevorzugt, denen du auf Twitch folgst.",
             "prefer_followed_channels_save_error": "Die Option für gefolgte Kanäle konnte nicht gespeichert werden. Bitte versuche es erneut.",
@@ -336,6 +350,9 @@
                 "test_connection": "Verbindung testen"
             },
             "reward_priority_title": "Belohnungsarten",
+            "cross_game_rewards_title": "Belohnungen außerhalb der Mining-Liste",
+            "cross_game_rewards_help": "Bei aktiver Option „Nur Prioritätsliste“ werden diese aktivierten Typen nach den Spielen auf der Liste gemint. Ausschlüsse und Vorgaben zur Kontoverknüpfung gelten weiterhin.",
+            "cross_game_rewards_error": "Belohnungen außerhalb der Liste konnten nicht gespeichert werden. Bitte erneut versuchen.",
             "reward_priority_enable": "Belohnungsarten in dieser Reihenfolge bevorzugen",
             "reward_priority_rank": "Position von {type}",
             "reward_priority_not_mined": "Wird nicht gemint",
@@ -493,6 +510,8 @@
             "col_live": "Status",
             "col_balance": "Guthaben",
             "col_last_gain": "Letzter Gewinn",
+            "col_watched": "Zuschauzeit",
+            "watching_for": "Schaut seit {time} zu",
             "live": "Live",
             "offline": "Offline",
             "no_channels": "Es sind keine Kanäle gelistet. Füge Kanäle unter Einstellungen > Punkte hinzu.",
@@ -519,7 +538,7 @@
             "watch_slots": "Gleichzeitig angesehene Kanäle",
             "watch_slots_one": "Einer: Drops oder passives Zuschauen",
             "watch_slots_two": "Zwei: passives Zuschauen neben Drops",
-            "watch_slots_help": "Mit zwei läuft das passive Zuschauen auch, während ein Drop gefarmt wird: Es schaut einen gelisteten Kanal neben dem Drop-Kanal. Der zweite Platz nutzt nur gelistete Kanäle, die Drops nicht nutzen können und deren Stream keine Kampagne für ein von TDM gefarmtes Spiel mit noch offenen Drops listet, damit das Drop-Farmen seinen Kanal behält. Das verdoppelt den Videoverkehr. Noch nicht live getestet.",
+            "watch_slots_help": "Mit zwei läuft das passive Zuschauen auch, während ein Drop gefarmt wird: Es schaut einen gelisteten Kanal neben dem Drop-Kanal. Der zweite Platz nutzt nur gelistete Kanäle, die Drops nicht nutzen können und deren Stream keine Kampagne für ein von TDM gefarmtes Spiel mit noch offenen Drops listet, damit das Drop-Farmen seinen Kanal behält. Wenn nichts gefarmt werden kann, schaut es zwei gelistete Kanäle gleichzeitig. Das verdoppelt den Videoverkehr. Noch nicht live getestet.",
             "side_watching": "Wird angesehen (zweiter Platz)",
             "side_idle_status": "Aktiv, aber der zweite Platz sieht nichts an: {reasons}",
             "side_reason_count": "{count} {reason}",
@@ -720,7 +739,8 @@
             "side_stopped": "Zweiter Platz sieht {channel} nicht mehr an ({reason})",
             "side_idle": "Zweiter Platz sieht nichts an: {count} gelistete Kanäle ({reasons})",
             "side_idle_none_live": "Zweiter Platz sieht nichts an: kein gelisteter Kanal ist live",
-            "side_again": "Zweiter Platz sieht {channel} wieder an"
+            "side_again": "Zweiter Platz sieht {channel} wieder an",
+            "watch_unpaid": "Keine Zuschauerpunkte von Twitch auf {channel} in {minutes} Minuten Zuschauen"
         }
     }
 }

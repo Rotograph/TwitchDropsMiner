@@ -146,7 +146,10 @@
             "show_preview": "Tampilkan gambar mini",
             "hide_preview": "Sembunyikan gambar mini",
             "preview_off": "Gambar mini dinonaktifkan",
-            "preview_help": "Memuat gambar mini Twitch dan menggunakan bandwidth tambahan. Nonaktif setiap kali halaman dimuat."
+            "preview_help": "Memuat gambar mini Twitch dan menggunakan bandwidth tambahan. Nonaktif setiap kali halaman dimuat.",
+            "manual_excluded": "Tonton game yang dikecualikan sekali",
+            "manual_watch": "Tonton",
+            "manual_unavailable": "Saluran tidak tersedia. Periksa jam penambangan dan status jeda, lalu coba lagi."
         },
         "inventory": {
             "status": {
@@ -166,6 +169,10 @@
             "skipped_drops": "{count} dilewati",
             "ignored_keyword_reason": "Diabaikan karena kata kunci: {keyword}",
             "ignored_precondition_reason": "Diabaikan karena bergantung pada {drop}",
+            "ignored_campaign_reason": "Diabaikan karena Anda mengabaikan kampanye ini",
+            "ignore_campaign": "Abaikan kampanye",
+            "unignore_campaign": "Tambang kampanye ini",
+            "ignore_campaign_error": "Tidak dapat memperbarui kampanye yang diabaikan. Coba lagi.",
             "skipped_branch_reason": "Dilewati karena tidak ada hadiah yang dapat ditambang yang bergantung pada drop ini.",
             "reward_grants": "Jumlah diperoleh: {count}",
             "filters": {
@@ -191,7 +198,9 @@
             "add_game_error": "Daftar mining tidak dapat disimpan. Coba lagi.",
             "link_account": "Tautkan akun",
             "card_view": "Tampilan kartu",
-            "list_view": "Tampilan daftar"
+            "list_view": "Tampilan daftar",
+            "group_by_game": "Kelompokkan per game",
+            "group_campaigns": "{count} kampanye"
         },
         "settings": {
             "general": {
@@ -205,9 +214,9 @@
             "reload": "Muat Ulang",
             "games_to_watch": "Daftar mining",
             "games_help": "Pilih game untuk ditonton. Urutan penting - seret untuk mengatur ulang prioritas (atas = prioritas tertinggi).",
-            "priority_list_only": "Hanya daftar prioritas (menambang hanya game yang dipilih)",
+            "priority_list_only": "Hanya daftar prioritas",
             "excluded_games": "Game yang dikecualikan",
-            "excluded_games_help": "Masukkan satu nama game lengkap per baris. Saat Hanya daftar prioritas dimatikan, game ini tidak ditambang secara otomatis. Game dalam Daftar mining tetap ditambang.",
+            "excluded_games_help": "Masukkan satu nama game lengkap per baris. Game ini otomatis dilewati kecuali jika ada dalam Daftar mining.",
             "priority_list_only_save_error": "Opsi prioritas game tidak dapat disimpan. Silakan coba lagi.",
             "search_games": "Cari game...",
             "select_linked": "Pilih yang Tertaut",
@@ -269,6 +278,11 @@
             "allow_unlinked_campaigns": "Izinkan penambangan kampanye yang dilaporkan Tidak Tertaut",
             "allow_unlinked_campaigns_warning": "Peringatan: Ini hanya melewati pemeriksaan tautan akun TDM. Ini tidak menautkan akun atau menjamin progres Twitch, klaim, atau hadiah dalam game. TDM dapat menampilkan perkiraan menit. Periksa inventaris Drops Twitch dan tautkan akun game yang benar untuk menerima hadiah.",
             "allow_unlinked_campaigns_save_error": "Tidak dapat menyimpan opsi penambangan akun tidak tertaut. Silakan coba lagi.",
+            "preferred_channels": "Kanal pilihan",
+            "preferred_channels_help": "Masukkan hingga 20 nama pengguna Twitch, satu per baris. Jika prioritas dan Drops sama, kanal pertama yang tersedia akan dipilih.",
+            "preferred_channels_invalid": "Masukkan hingga 20 nama pengguna Twitch, masing-masing maksimal 25 karakter. Gunakan hanya huruf A–Z, angka, dan garis bawah.",
+            "preferred_stream_tags": "Bahasa atau tag pilihan",
+            "preferred_stream_tags_help": "Masukkan satu kode bahasa atau tag per baris, misalnya id, Indonesia, atau MMORPG. Urutan kanal diutamakan, lalu kecocokan dengan salah satu entri.",
             "prefer_followed_channels": "Utamakan saluran yang saya ikuti",
             "prefer_followed_channels_help": "Jika saluran siaran langsung memiliki prioritas dan drop yang sama, dahulukan saluran yang Anda ikuti di Twitch.",
             "prefer_followed_channels_save_error": "Tidak dapat menyimpan opsi saluran yang diikuti. Silakan coba lagi.",
@@ -336,6 +350,9 @@
                 "test_connection": "Uji Koneksi"
             },
             "reward_priority_title": "Jenis hadiah",
+            "cross_game_rewards_title": "Hadiah di luar Daftar mining",
+            "cross_game_rewards_help": "Saat Hanya daftar prioritas aktif, jenis hadiah yang diaktifkan ini ditambang setelah game dalam daftar. Pengecualian game dan syarat penautan akun tetap berlaku.",
+            "cross_game_rewards_error": "Gagal menyimpan hadiah di luar daftar. Coba lagi.",
             "reward_priority_enable": "Utamakan jenis hadiah sesuai urutan ini",
             "reward_priority_rank": "Posisi {type}",
             "reward_priority_not_mined": "Tidak ditambang",
@@ -493,6 +510,8 @@
             "col_live": "Status",
             "col_balance": "Saldo",
             "col_last_gain": "Perolehan terakhir",
+            "col_watched": "Waktu tonton",
+            "watching_for": "Menonton selama {time}",
             "live": "Live",
             "offline": "Offline",
             "no_channels": "Tidak ada saluran dalam daftar. Tambahkan saluran di Parameter > Poin.",
@@ -519,7 +538,7 @@
             "watch_slots": "Saluran yang ditonton sekaligus",
             "watch_slots_one": "Satu: drop atau tontonan pasif",
             "watch_slots_two": "Dua: tontonan pasif di samping drop",
-            "watch_slots_help": "Dengan dua, tontonan pasif juga berjalan saat drop sedang ditambang: satu saluran dari daftar ditonton di samping saluran drop. Slot kedua hanya memakai saluran dari daftar yang tidak bisa dipakai drop dan yang streamnya tidak mencantumkan kampanye untuk game yang ditambang TDM dengan drop yang masih bisa didapat, sehingga penambangan drop tetap memakai salurannya. Ini menggandakan lalu lintas video. Belum diuji secara langsung.",
+            "watch_slots_help": "Dengan dua, tontonan pasif juga berjalan saat drop sedang ditambang: satu saluran dari daftar ditonton di samping saluran drop. Slot kedua hanya memakai saluran dari daftar yang tidak bisa dipakai drop dan yang streamnya tidak mencantumkan kampanye untuk game yang ditambang TDM dengan drop yang masih bisa didapat, sehingga penambangan drop tetap memakai salurannya. Saat tidak ada yang bisa ditambang, dua saluran dari daftar ditonton sekaligus. Ini menggandakan lalu lintas video. Belum diuji secara langsung.",
             "side_watching": "Ditonton (slot kedua)",
             "side_idle_status": "Aktif, tetapi slot kedua tidak menonton apa pun: {reasons}",
             "side_reason_count": "{count} {reason}",
@@ -720,7 +739,8 @@
             "side_stopped": "Slot kedua berhenti menonton {channel} ({reason})",
             "side_idle": "Slot kedua tidak menonton apa pun: {count} saluran dalam daftar ({reasons})",
             "side_idle_none_live": "Slot kedua tidak menonton apa pun: tidak ada saluran dalam daftar yang live",
-            "side_again": "Slot kedua menonton {channel} lagi"
+            "side_again": "Slot kedua menonton {channel} lagi",
+            "watch_unpaid": "Tidak ada poin tontonan dari Twitch di {channel} selama {minutes} menit menonton"
         }
     }
 }

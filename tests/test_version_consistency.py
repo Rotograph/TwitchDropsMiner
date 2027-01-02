@@ -1,7 +1,6 @@
 import re
-from pathlib import Path
-
 import tomllib
+from pathlib import Path
 
 import src
 from src.version import __version__

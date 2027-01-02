@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 
 import aiohttp
 
+from src.api.gql_client import private_gql_discovery
 from src.config import (
     GQL_OPERATIONS,
     MAX_WEBSOCKETS,
@@ -77,6 +78,9 @@ class PointsEvents:
         # the result of a placed bet may come after its channel went offline or turned predictions off
         if (betting or self.predictions.open_bets) and (user_id := self._twitch.logged_in_user_id()) is not None:
             topics.insert(0, WebsocketTopic("User", "Predictions", user_id, self.predictions.process_result))
+        for topic in topics:
+            # Twitch refuses a whole LISTEN: these never share one with the topics drops need
+            topic.optional = True
         return topics
 
     @staticmethod
@@ -163,7 +167,8 @@ class PointsEvents:
         op.single_attempt = True
         op.dispatch_allowed = guard = self._service.dispatch_guard(allowed)
         try:
-            return await asyncio.wait_for(self._twitch.gql_request(op), MUTATION_TIMEOUT), None
+            with private_gql_discovery():
+                return await asyncio.wait_for(self._twitch.gql_request(op), MUTATION_TIMEOUT), None
         except ExitRequest:
             if guard.passed:
                 raise
@@ -180,11 +185,18 @@ class PointsEvents:
     async def process_raid(self, channel_id: int, message: JsonType) -> None:
         """Join a raid that starts on the idle-watched channel, once per raid id; the target is not watched.
 
-        Shape: {"type": "raid_update_v2", "raid": {"id": "r1", "target_login": "x", ...}}
+        Shape: {"type": "raid_update_v2", "raid": {"id": "r1", "target_login": "x", ...}}; raid_go_v2 and
+        raid_cancel_v2 end the raid, so a join that still waits for its turn is not sent.
         """
-        raid = message.get("raid") if isinstance(message, dict) and message.get("type") == "raid_update_v2" else None
+        kind = message.get("type") if isinstance(message, dict) else None
+        raid = message.get("raid") if kind in ("raid_update_v2", "raid_go_v2", "raid_cancel_v2") else None
         raid_id = raid.get("id") if isinstance(raid, dict) else None
-        if not isinstance(raid, dict) or not isinstance(raid_id, str) or not raid_id or raid_id in self._raids:
+        if not isinstance(raid, dict) or not isinstance(raid_id, str) or not raid_id:
+            return
+        if kind != "raid_update_v2":
+            remember(self._raids, raid_id)
+            return
+        if raid_id in self._raids:
             return
         target = raid.get("target_login") if isinstance(raid.get("target_login"), str) else "?"
         service = self._service
@@ -196,7 +208,10 @@ class PointsEvents:
         # sent once: it is visible to the streamer and the raid target
         response, code = await self.send(
             GQL_OPERATIONS["JoinRaid"].with_variables({"input": {"raidID": raid_id}}),
-            lambda: service.idle_watched(channel_id) is not None and service.may_act(channel, "follow_raids"),
+            lambda: (
+                self._raids.get(raid_id) is attempt
+                and service.idle_watched(channel_id) is not None and service.may_act(channel, "follow_raids")
+            ),
         )
         if code == NOT_SENT:
             # a later update of the raid may still join it

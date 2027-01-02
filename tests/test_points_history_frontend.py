@@ -20,7 +20,7 @@ ENGLISH = json.loads((ROOT / "lang" / "English.json").read_text(encoding="utf-8"
 pytestmark = pytest.mark.skipif(NODE is None, reason="Node.js is required for frontend tests")
 
 CONSTANTS = APP_JS[APP_JS.index("const HISTORY_CATEGORY_LABELS"):APP_JS.index("let pointsHistoryChannel = '';") + len("let pointsHistoryChannel = '';")]
-FUNCTIONS = ["makeElement", "updatePointsHistory", "formatHistoryTime", "buildHistoryChart", "renderPointsHistory",
+FUNCTIONS = ["makeElement", "updatePointsHistory", "uiLocale", "formatShortDate", "formatHistoryTime", "buildHistoryChart", "renderPointsHistory",
              "onPointsHistoryChannelChange", "onPointsHistoryRangeChange", "rangeSamples", "onPointsChartResize",
              "formatSignedPoints", "buildBetRow", "updatePointsBet", "onPointsHistoryBetMore", "updatePointsState"]
 

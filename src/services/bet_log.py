@@ -1,4 +1,4 @@
-"""The bet log of idle watching: every prediction bet with its outcome, in data/bets.jsonl."""
+"""The bet log of idle watching (data/bets.jsonl) and the log of all other predictions (data/predictions.jsonl)."""
 
 from __future__ import annotations
 
@@ -35,11 +35,42 @@ def _typed(value: object, types: tuple[type, ...]) -> bool:
     return type(value) in types
 
 
+class PredictionLog:
+    """Predictions without a bet, and how every prediction ended, for measuring strategies outside TDM.
+
+    Appended to a JSON lines file that TDM never reads: {"type": "skipped", "event_id", "at", "channel_id",
+    "login", "title", "reason", "balance", "outcomes"} and {"type": "ended", "event_id", "at", "channel_id",
+    "title", "status", "outcomes"}. A failed write is only logged. A path of None writes nothing (tests).
+    shortcut: the file is never trimmed; drop old lines when it gets too large to open (one line is under 1 KB).
+    """
+
+    def __init__(self, path: Path | None, now: Callable[[], float] = time.time) -> None:
+        self._path = path
+        self._now = now
+        self._failed = False
+
+    def write(self, kind: str, event_id: str, **fields: Any) -> None:
+        if self._path is None:
+            return
+        try:
+            with open(self._path, "a", encoding="utf8") as file:
+                file.write(json.dumps({"type": kind, "event_id": event_id, "at": self._now(), **fields}) + "\n")
+        except OSError as exc:
+            # once per failing streak
+            if not self._failed:
+                logger.warning("Prediction log could not be written (%s)", type(exc).__name__)
+            self._failed = True
+            return
+        self._failed = False
+
+
 class BetLog:
     """One record per bet, appended to a JSON lines file before the bet is sent.
 
-    Lines: {"type": "sending", "event_id", ...SENDING_FIELDS}, {"type": "placed" | "refused", "event_id"},
+    Lines: {"type": "sending", "event_id", ...SENDING_FIELDS, "outcomes"}, {"type": "placed" | "refused", "event_id"},
     {"type": "result", "event_id", "result", "points_won", "ended_at"}. Loading folds them per event id.
+    "outcomes" holds every outcome the bet chose from, in Twitch's order; it stays in the file (not on the
+    dashboard) and is missing for bets logged before it existed.
     A record is on disk before its bet is sent, so a restart never bets on an event twice. Records older
     than BET_LOG_DAYS are dropped. A file that cannot be read, or whose damaged copy cannot be kept as
     `<name>.bad`, is never written and refuses new records (no bet) for the run. A path of None keeps
@@ -60,8 +91,8 @@ class BetLog:
 
     @staticmethod
     def _shown(record: dict[str, Any]) -> dict[str, Any]:
-        """A copy for callers and the dashboard: without the account id."""
-        return {k: v for k, v in record.items() if k != "user_id"}
+        """A copy for callers and the dashboard: without the account id and the outcomes."""
+        return {k: v for k, v in record.items() if k not in ("user_id", "outcomes")}
 
     def has(self, event_id: str) -> bool:
         """Any record of the event, a refused one included."""
@@ -69,7 +100,7 @@ class BetLog:
 
     def sending(
         self, *, event_id: str, user_id: int, channel_id: int, login: str, channel: str, title: str,
-        outcome: str, stake: int, odds: float | None,
+        outcome: str, stake: int, odds: float | None, outcomes: list[dict[str, Any]],
     ) -> dict[str, Any] | None:
         """Record a bet before it is sent; the record only when it is on disk, otherwise None (send no bet)."""
         if event_id in self._records or self._broken:
@@ -77,7 +108,7 @@ class BetLog:
         record: dict[str, Any] = {
             "event_id": event_id, "user_id": user_id, "channel_id": channel_id, "login": login,
             "channel": channel, "title": title, "outcome": outcome, "stake": stake, "odds": odds,
-            "status": "sending", "placed_at": self._now(),
+            "outcomes": outcomes, "status": "sending", "placed_at": self._now(),
             "result": None, "points_won": None, "net": None, "ended_at": None,
         }
         self._records[event_id] = record
@@ -160,7 +191,10 @@ class BetLog:
     @classmethod
     def _lines(cls, record: dict[str, Any]) -> Iterator[dict[str, Any]]:
         """The lines that load back into record."""
-        yield {"type": "sending", "event_id": record["event_id"], **{k: record[k] for k in SENDING_FIELDS}}
+        line = {"type": "sending", "event_id": record["event_id"], **{k: record[k] for k in SENDING_FIELDS}}
+        if record["outcomes"] is not None:
+            line["outcomes"] = record["outcomes"]
+        yield line
         if record["status"] != "sending":
             yield {"type": record["status"], "event_id": record["event_id"]}
         if record["result"] is not None:
@@ -212,7 +246,8 @@ class BetLog:
                 return False
             # a second sending line for a known id is ignored: the first one was sent
             self._records.setdefault(event_id, {
-                "event_id": event_id, **{k: line[k] for k in SENDING_FIELDS}, "status": "sending",
+                "event_id": event_id, **{k: line[k] for k in SENDING_FIELDS},
+                "outcomes": line.get("outcomes"), "status": "sending",
                 "result": None, "points_won": None, "net": None, "ended_at": None,
             })
             return True

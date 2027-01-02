@@ -1,3 +1,79 @@
+# Release Notes - v2.10.0
+
+### Choose what to watch
+
+- Exclude games from automatic selection. Games on your Mining list still take
+  priority. With **Priority list only** off, you can watch an excluded game
+  once from **Main → Channels** without editing either list.
+- With **Priority list only** on, you can now earn chat badges, emotes or other
+  rewards from unlisted games. Pick the types you want in **Settings → Mining**.
+  Listed games come first, and excluded games stay excluded.
+- Rank preferred streamers and enter preferred languages or tags. These
+  preferences break ties between channels that can earn the same drops.
+- TDM now supports game-specific Open Reward Campaigns, including rewards
+  that require watching a particular streamer.
+
+### Inventory and dashboard
+
+- **Group by game** puts matching campaigns on one card. **Ignore campaign**
+  skips a single campaign. You can restore it from the same card. TDM remembers
+  the last 500 ignored campaigns. Earned drops remain available to claim.
+- Select the channel name in **Now Watching** to open Twitch. The dashboard
+  also updates viewer counts and inventory with less work on busy pages.
+- Dashboard widgets can read `current_drop` from `GET /api/status`. Progress
+  can include estimates. The field is `null` when no current drop is available.
+- Custom Socket.IO dashboards should handle `inventory_batch_update` for
+  inventory refreshes and `channel_viewers` for batched viewer counts.
+- Send Discord notifications to an existing forum post by adding
+  `?thread_id=THREAD_ID` to the webhook URL. Keep the full URL private.
+
+### Optional idle watching
+
+This fork keeps its own idle watching instead of the one in upstream v2.10.0.
+Your channels, points and prediction settings stay as they are under
+**Settings → Points**. The [usage guide](docs/usage.md#idle-watching) describes
+bonus claims, watch streaks, raids, chat and predictions.
+**Predictions can be public and you can lose points.**
+
+### Updating
+
+The Docker image now includes precompiled Python files for startup and
+health checks. Follow the [Docker update guide](https://github.com/rangermix/TwitchDropsMiner/wiki/Installation)
+and keep your existing data mount.
+If you use the desktop helper, download the matching v2.10.0 archive below.
+If you use a proxy, review [sign-in and renewal routing](https://github.com/rangermix/TwitchDropsMiner/wiki/Authentication#proxy-routing).
+The sign-in browser does not inherit the proxy saved in TDM.
+
+# Release Notes - v2.9.3
+
+### Claims and campaign selection
+
+- If you rank reward types, TDM keeps the next drop's priority while
+  waiting for the automatic claim that unlocks it. This avoids switching
+  to a lower-priority campaign during the wait.
+- If Twitch refuses a claim for a completed regular drop after an inventory
+  refresh, TDM stops watching for that drop and any drops that depend on it.
+  Manual Mode can end if nothing else is available for the selected game.
+- If TDM cannot read Twitch's reply to a regular drop claim, it waits
+  for fresh inventory before deciding whether to try again.
+
+### Dashboard and inventory
+
+- The dashboard blocks early saves that could reset your Mining list,
+  mining hours or reward type order to defaults. If you tried to save
+  too early, try again once your settings appear.
+- If Twitch sends an HTML error page or incomplete JSON during an inventory
+  refresh, TDM keeps the last complete inventory and stays running.
+
+### Installation and login
+
+- Updated the locked versions of FastAPI, Starlette, Pydantic, python-dotenv
+  and related packages used for development and desktop helper builds.
+
+Follow the [Docker update guide](https://github.com/rangermix/TwitchDropsMiner/wiki/Installation)
+and keep your existing data mount. If you use the desktop helper, download
+the matching v2.9.3 archive from this release.
+
 # Release Notes - v2.9.2
 
 ### Claims and history

@@ -146,7 +146,10 @@
             "show_preview": "Afficher la miniature",
             "hide_preview": "Masquer la miniature",
             "preview_off": "La miniature est désactivée",
-            "preview_help": "Charge des miniatures Twitch et utilise de la bande passante supplémentaire. Désactivée à chaque chargement de la page."
+            "preview_help": "Charge des miniatures Twitch et utilise de la bande passante supplémentaire. Désactivée à chaque chargement de la page.",
+            "manual_excluded": "Regarder un jeu exclu une seule fois",
+            "manual_watch": "Regarder",
+            "manual_unavailable": "Chaîne indisponible. Vérifiez les horaires de minage et la mise en pause, puis réessayez."
         },
         "inventory": {
             "status": {
@@ -166,6 +169,10 @@
             "skipped_drops": "{count} passés",
             "ignored_keyword_reason": "Ignoré à cause du mot-clé : {keyword}",
             "ignored_precondition_reason": "Ignoré car il dépend de {drop}",
+            "ignored_campaign_reason": "Ignoré car vous avez ignoré cette campagne",
+            "ignore_campaign": "Ignorer la campagne",
+            "unignore_campaign": "Miner cette campagne",
+            "ignore_campaign_error": "Impossible de mettre à jour la campagne ignorée. Réessayez.",
             "skipped_branch_reason": "Passé car aucune récompense obtenable ne dépend de ce drop.",
             "reward_grants": "Nombre d'obtentions : {count}",
             "filters": {
@@ -191,7 +198,9 @@
             "add_game_error": "Impossible d’enregistrer la liste de minage. Réessayez.",
             "link_account": "Associer le compte",
             "card_view": "Vue en cartes",
-            "list_view": "Vue en liste"
+            "list_view": "Vue en liste",
+            "group_by_game": "Grouper par jeu",
+            "group_campaigns": "{count} campagnes"
         },
         "settings": {
             "general": {
@@ -206,9 +215,9 @@
             "reload_campaigns": "Recharger les campagnes",
             "games_to_watch": "Liste de minage",
             "games_help": "Sélectionnez les jeux à regarder. L'ordre est important - faites glisser pour réorganiser la priorité (haut = priorité la plus élevée).",
-            "priority_list_only": "Liste de priorité uniquement (miner uniquement les jeux sélectionnés)",
+            "priority_list_only": "Liste de priorité uniquement",
             "excluded_games": "Jeux exclus",
-            "excluded_games_help": "Saisissez un nom de jeu complet par ligne. Lorsque « Liste de priorité uniquement » est désactivé, ces jeux ne sont pas minés automatiquement. Les jeux de la liste de minage restent minés.",
+            "excluded_games_help": "Saisissez un nom de jeu complet par ligne. Ces jeux sont automatiquement ignorés sauf s’ils figurent dans la liste de minage.",
             "priority_list_only_save_error": "Impossible d’enregistrer l’option de priorité des jeux. Veuillez réessayer.",
             "search_games": "Rechercher des jeux...",
             "select_linked": "Sélectionner les liés",
@@ -269,6 +278,11 @@
             "allow_unlinked_campaigns": "Autoriser le minage des campagnes signalées comme non liées",
             "allow_unlinked_campaigns_warning": "Attention : ceci contourne uniquement la vérification de liaison de TDM. Cela ne lie pas les comptes et ne garantit ni progression Twitch, ni récupération, ni récompenses en jeu. TDM peut afficher des minutes estimées. Vérifiez votre inventaire de Drops Twitch et liez le bon compte de jeu pour recevoir les récompenses.",
             "allow_unlinked_campaigns_save_error": "Impossible d’enregistrer l’option de minage des comptes non liés. Réessayez.",
+            "preferred_channels": "Chaînes préférées",
+            "preferred_channels_help": "Saisissez jusqu’à 20 identifiants Twitch, un par ligne. À priorité et Drops identiques, la première chaîne disponible est choisie.",
+            "preferred_channels_invalid": "Saisissez au maximum 20 identifiants Twitch de 25 caractères chacun. Seuls les lettres A à Z, les chiffres et les traits de soulignement sont autorisés.",
+            "preferred_stream_tags": "Langues ou tags préférés",
+            "preferred_stream_tags_help": "Saisissez un code de langue ou un tag par ligne, par exemple fr, Français ou MMORPG. L’ordre des chaînes prime, puis toute correspondance est privilégiée.",
             "prefer_followed_channels": "Privilégier les chaînes que je suis",
             "prefer_followed_channels_help": "À priorité et drops identiques, les chaînes en direct que vous suivez sur Twitch sont privilégiées.",
             "prefer_followed_channels_save_error": "Impossible d'enregistrer l'option des chaînes suivies. Veuillez réessayer.",
@@ -336,6 +350,9 @@
                 "test_connection": "Tester la connexion"
             },
             "reward_priority_title": "Types de récompenses",
+            "cross_game_rewards_title": "Récompenses hors de la liste de minage",
+            "cross_game_rewards_help": "Si « Liste de priorité uniquement » est activé, ces types activés sont minés après les jeux de la liste. Les exclusions et les conditions de liaison de compte restent applicables.",
+            "cross_game_rewards_error": "Impossible d’enregistrer les récompenses hors liste. Réessayez.",
             "reward_priority_enable": "Privilégier les types de récompenses dans cet ordre",
             "reward_priority_rank": "Position de {type}",
             "reward_priority_not_mined": "Non miné",
@@ -493,6 +510,8 @@
             "col_live": "Statut",
             "col_balance": "Solde",
             "col_last_gain": "Dernier gain",
+            "col_watched": "Temps de visionnage",
+            "watching_for": "Visionnage depuis {time}",
             "live": "En direct",
             "offline": "Hors ligne",
             "no_channels": "Aucune chaîne n'est listée. Ajoutez des chaînes dans Paramètres > Points.",
@@ -519,7 +538,7 @@
             "watch_slots": "Chaînes regardées à la fois",
             "watch_slots_one": "Une : drops ou visionnage passif",
             "watch_slots_two": "Deux : visionnage passif à côté des drops",
-            "watch_slots_help": "Avec deux, le visionnage passif fonctionne aussi pendant le minage d'un drop : il regarde une chaîne de la liste à côté de la chaîne du drop. La deuxième place n'utilise que des chaînes de la liste que les drops ne peuvent pas utiliser et dont le stream n'indique aucune campagne pour un jeu que TDM mine avec des drops encore à obtenir, afin que le minage des drops garde sa chaîne. Cela double le trafic vidéo. Pas encore testé en direct.",
+            "watch_slots_help": "Avec deux, le visionnage passif fonctionne aussi pendant le minage d'un drop : il regarde une chaîne de la liste à côté de la chaîne du drop. La deuxième place n'utilise que des chaînes de la liste que les drops ne peuvent pas utiliser et dont le stream n'indique aucune campagne pour un jeu que TDM mine avec des drops encore à obtenir, afin que le minage des drops garde sa chaîne. Quand rien ne peut être miné, il regarde deux chaînes de la liste à la fois. Cela double le trafic vidéo. Pas encore testé en direct.",
             "side_watching": "Regardée (deuxième place)",
             "side_idle_status": "Actif, mais la deuxième place ne regarde rien : {reasons}",
             "side_reason_count": "{count} {reason}",
@@ -720,7 +739,8 @@
             "side_stopped": "La deuxième place ne regarde plus {channel} ({reason})",
             "side_idle": "La deuxième place ne regarde rien : {count} chaînes listées ({reasons})",
             "side_idle_none_live": "La deuxième place ne regarde rien : aucune chaîne listée n'est en direct",
-            "side_again": "La deuxième place regarde de nouveau {channel}"
+            "side_again": "La deuxième place regarde de nouveau {channel}",
+            "watch_unpaid": "Aucun point de visionnage de Twitch sur {channel} en {minutes} minutes de visionnage"
         }
     }
 }

@@ -146,7 +146,10 @@
             "show_preview": "Küçük resmi göster",
             "hide_preview": "Küçük resmi gizle",
             "preview_off": "Küçük resim kapalı",
-            "preview_help": "Twitch küçük resimlerini yükler ve ek bant genişliği kullanır. Her sayfa yüklemesinde kapalıdır."
+            "preview_help": "Twitch küçük resimlerini yükler ve ek bant genişliği kullanır. Her sayfa yüklemesinde kapalıdır.",
+            "manual_excluded": "Hariç tutulan bir oyunu bir kez izle",
+            "manual_watch": "İzle",
+            "manual_unavailable": "Kanal kullanılamıyor. Madencilik saatlerini ve duraklatma durumunu kontrol edip tekrar deneyin."
         },
         "inventory": {
             "status": {
@@ -166,6 +169,10 @@
             "skipped_drops": "{count} atlandı",
             "ignored_keyword_reason": "Anahtar kelime nedeniyle yoksayıldı: {keyword}",
             "ignored_precondition_reason": "{drop} drop'una bağlı olduğu için yoksayıldı",
+            "ignored_campaign_reason": "Bu kampanyayı yok saydığınız için yok sayıldı",
+            "ignore_campaign": "Kampanyayı yok say",
+            "unignore_campaign": "Bu kampanyayı topla",
+            "ignore_campaign_error": "Yok sayılan kampanya güncellenemedi. Tekrar deneyin.",
             "skipped_branch_reason": "Madenciliği yapılabilir hiçbir ödül bu drop'a bağlı olmadığı için atlandı.",
             "reward_grants": "Kazanılma sayısı: {count}",
             "filters": {
@@ -191,7 +198,9 @@
             "add_game_error": "Madencilik listesi kaydedilemedi. Tekrar deneyin.",
             "link_account": "Hesabı bağla",
             "card_view": "Kart görünümü",
-            "list_view": "Liste görünümü"
+            "list_view": "Liste görünümü",
+            "group_by_game": "Oyuna göre grupla",
+            "group_campaigns": "{count} kampanya"
         },
         "settings": {
             "general": {
@@ -205,9 +214,9 @@
             "reload": "Tekrar yükle",
             "games_to_watch": "Madencilik listesi",
             "games_help": "İzlenecek oyunları seçin. Sıralama önemlidir - önceliği yeniden sıralamak için sürükleyin (üst = en yüksek öncelik).",
-            "priority_list_only": "Yalnızca öncelik listesi (sadece seçili oyunları kaz)",
+            "priority_list_only": "Yalnızca öncelik listesi",
             "excluded_games": "Hariç tutulan oyunlar",
-            "excluded_games_help": "Her satıra bir tam oyun adı girin. Yalnızca öncelik listesi kapalıyken bu oyunlar otomatik olarak kazılmaz. Madencilik listesindeki oyunlar kazılmaya devam eder.",
+            "excluded_games_help": "Her satıra bir tam oyun adı girin. Madencilik listesinde yer almayan bu oyunlar otomatik olarak atlanır.",
             "priority_list_only_save_error": "Oyun önceliği seçeneği kaydedilemedi. Lütfen tekrar deneyin.",
             "search_games": "Oyun ara...",
             "select_linked": "Bağlı Olanları Seç",
@@ -269,6 +278,11 @@
             "allow_unlinked_campaigns": "Bağlı Değil olarak bildirilen kampanyaların kazılmasına izin ver",
             "allow_unlinked_campaigns_warning": "Uyarı: Bu yalnızca TDM’nin hesap bağlantısı kontrolünü atlar. Hesapları bağlamaz; Twitch ilerlemesini, ödül talebini veya oyun içi ödülleri garanti etmez. TDM tahmini dakikalar gösterebilir. Twitch Drops envanterini kontrol edin ve ödülleri almak için doğru oyun hesabını bağlayın.",
             "allow_unlinked_campaigns_save_error": "Hesap bağlantısı kazım seçeneği kaydedilemedi. Lütfen tekrar deneyin.",
+            "preferred_channels": "Tercih edilen kanallar",
+            "preferred_channels_help": "Her satıra bir tane olmak üzere en fazla 20 Twitch kullanıcı adı girin. Öncelik ve ödüller aynıysa listedeki ilk uygun kanal seçilir.",
+            "preferred_channels_invalid": "En fazla 20 Twitch kullanıcı adı girin. Her biri en çok 25 karakter olabilir ve yalnızca A–Z harfleri, rakamlar ve alt çizgi içerebilir.",
+            "preferred_stream_tags": "Tercih edilen diller veya etiketler",
+            "preferred_stream_tags_help": "Her satıra tr, Türkçe veya MMORPG gibi bir dil kodu veya etiket girin. Önce kanal sırası, ardından herhangi bir eşleşme dikkate alınır.",
             "prefer_followed_channels": "Takip ettiğim kanalları tercih et",
             "prefer_followed_channels_help": "Canlı kanalların önceliği ve sunduğu droplar aynıysa Twitch'te takip ettiğin kanallara öncelik ver.",
             "prefer_followed_channels_save_error": "Takip edilen kanallar seçeneği kaydedilemedi. Lütfen tekrar dene.",
@@ -336,6 +350,9 @@
                 "test_connection": "Bağlantıyı Test Et"
             },
             "reward_priority_title": "Ödül türleri",
+            "cross_game_rewards_title": "Madencilik listesi dışındaki ödüller",
+            "cross_game_rewards_help": "Yalnızca öncelik listesi açıkken bu etkin türler listedeki oyunlardan sonra kazılır. Hariç tutulan oyunlar ve hesap bağlama koşulları geçerliliğini korur.",
+            "cross_game_rewards_error": "Liste dışındaki ödüller kaydedilemedi. Tekrar deneyin.",
             "reward_priority_enable": "Ödül türlerini bu sırayla tercih et",
             "reward_priority_rank": "{type} sırası",
             "reward_priority_not_mined": "Madenciliği yapılmıyor",
@@ -493,6 +510,8 @@
             "col_live": "Durum",
             "col_balance": "Bakiye",
             "col_last_gain": "Son kazanç",
+            "col_watched": "İzleme süresi",
+            "watching_for": "{time} süredir izleniyor",
             "live": "Canlı",
             "offline": "Çevrimdışı",
             "no_channels": "Listede kanal yok. Ayarlar > Puanlar bölümünden kanal ekle.",
@@ -519,7 +538,7 @@
             "watch_slots": "Aynı anda izlenen kanallar",
             "watch_slots_one": "Bir: drop veya pasif izleme",
             "watch_slots_two": "İki: drop yanında pasif izleme",
-            "watch_slots_help": "İki seçildiğinde pasif izleme bir drop kazılırken de çalışır: drop kanalının yanında listedeki bir kanalı izler. İkinci yuva yalnızca drop'ların kullanamadığı ve yayınında TDM'nin kazdığı ve kazanılacak drop'u hâlâ olan bir oyun için hiçbir kampanya listelenmeyen listedeki kanalları kullanır, böylece drop kazımı kendi kanalını korur. Bu, video trafiğini iki katına çıkarır. Henüz canlı test edilmedi.",
+            "watch_slots_help": "İki seçildiğinde pasif izleme bir drop kazılırken de çalışır: drop kanalının yanında listedeki bir kanalı izler. İkinci yuva yalnızca drop'ların kullanamadığı ve yayınında TDM'nin kazdığı ve kazanılacak drop'u hâlâ olan bir oyun için hiçbir kampanya listelenmeyen listedeki kanalları kullanır, böylece drop kazımı kendi kanalını korur. Kazılacak bir şey olmadığında listedeki iki kanalı aynı anda izler. Bu, video trafiğini iki katına çıkarır. Henüz canlı test edilmedi.",
             "side_watching": "İzleniyor (ikinci yuva)",
             "side_idle_status": "Etkin, ancak ikinci yuva hiçbir şey izlemiyor: {reasons}",
             "side_reason_count": "{reason}: {count}",
@@ -720,7 +739,8 @@
             "side_stopped": "İkinci yuva {channel} izlemeyi bıraktı ({reason})",
             "side_idle": "İkinci yuva hiçbir şey izlemiyor: listede {count} kanal ({reasons})",
             "side_idle_none_live": "İkinci yuva hiçbir şey izlemiyor: listedeki hiçbir kanal canlı değil",
-            "side_again": "İkinci yuva {channel} kanalını yeniden izliyor"
+            "side_again": "İkinci yuva {channel} kanalını yeniden izliyor",
+            "watch_unpaid": "Twitch, {channel} kanalında {minutes} dakikalık izleme için puan vermedi"
         }
     }
 }

@@ -62,7 +62,7 @@ def make_gql(reads, shares=None):
 
 
 def setup(rows=None, *, share=True, active=True, gql=None, online=True, visits_path=None):
-    channel = SimpleNamespace(id=123, name="A", login="a", online=online, banned=False)
+    channel = SimpleNamespace(id=123, name="A", login="a", online=online, banned=False, broadcast_id=1)
     tw = SimpleNamespace(
         channels={123: channel},
         settings=SimpleNamespace(**POINTS_OPTIONS, idle_channels=["a"], claim_channel_points=True, share_watch_streaks=share),
@@ -231,7 +231,7 @@ async def test_tick_runs_the_check_only_while_the_loop_is_active():
 
 
 def add_channel(tw, cid=456, login="b"):
-    tw.channels[cid] = SimpleNamespace(id=cid, name=login.upper(), login=login, online=True, banned=False)
+    tw.channels[cid] = SimpleNamespace(id=cid, name=login.upper(), login=login, online=True, banned=False, broadcast_id=cid * 10)
     tw.settings.idle_channels.append(login)
 
 

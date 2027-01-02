@@ -13,8 +13,8 @@ from src.auth.session_bundle import SessionError
 from src.config import GQL_OPERATIONS, ClientType, GQLRawQuery
 from src.exceptions import ExitRequest
 from src.services.idle_watch import SHARE_MILESTONE_MUTATION, SHARE_MILESTONE_OPERATION
-from tests.test_session_lifecycle import miner
 from tests.test_imported_session import bundle_data, catalog
+from tests.test_session_lifecycle import miner
 
 
 class TwitchPeer:

@@ -63,6 +63,7 @@ def mining_state():
             discord_webhook_url="",
         ),
         gui=MagicMock(),
+        idle_watch=MagicMock(),
         is_mining_time=lambda: True,
         watching_channel=selected,
         request_games_update=MagicMock(),

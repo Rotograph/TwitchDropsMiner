@@ -1,7 +1,7 @@
 """Account-specific channel bans are excluded without guessing from watch failures."""
 
 import asyncio
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
@@ -85,11 +85,11 @@ def test_no_ban_remains_eligible():
 
 
 def test_timeout_blocks_until_reported_expiry_and_does_not_expire_a_permanent_ban(monkeypatch):
-    now = datetime(2026, 10, 9, tzinfo=timezone.utc).timestamp()
+    now = datetime(2026, 10, 9, tzinfo=UTC).timestamp()
     monkeypatch.setattr("src.models.channel.time", lambda: now)
     client = _client()
     channel = _channel(client)
-    expiry = datetime.fromtimestamp(now + 60, timezone.utc).isoformat()
+    expiry = datetime.fromtimestamp(now + 60, UTC).isoformat()
     channel.update_ban_status(_ban_response(1, {"isPermanent": False, "expiresAt": expiry}))
     assert channel.banned
     assert not WatchService(client).can_watch(channel)
@@ -193,12 +193,12 @@ async def test_service_retains_bans_across_rediscovery_failure_until_no_ban_resp
 
 @pytest.mark.asyncio
 async def test_timeout_expiry_callback_queues_discovery_and_clears_on_account_teardown(monkeypatch):
-    now = datetime(2026, 10, 9, tzinfo=timezone.utc).timestamp()
+    now = datetime(2026, 10, 9, tzinfo=UTC).timestamp()
     monkeypatch.setattr("src.models.channel.time", lambda: now)
     monkeypatch.setattr("src.services.channel_service.time", lambda: now)
     client = _client()
     channel = _channel(client)
-    expiry = datetime.fromtimestamp(now + 60, timezone.utc).isoformat()
+    expiry = datetime.fromtimestamp(now + 60, UTC).isoformat()
     client.gql_request.return_value = [_ban_response(1, {"isPermanent": False, "expiresAt": expiry})]
     captured = []
     loop = asyncio.get_running_loop()
@@ -229,13 +229,13 @@ async def test_timeout_expiry_callback_queues_discovery_and_clears_on_account_te
 
 @pytest.mark.asyncio
 async def test_expired_timeout_is_discovered_again_after_failed_optional_check(monkeypatch):
-    now = datetime(2026, 10, 9, tzinfo=timezone.utc).timestamp()
+    now = datetime(2026, 10, 9, tzinfo=UTC).timestamp()
     monkeypatch.setattr("src.models.channel.time", lambda: now)
     monkeypatch.setattr("src.services.channel_service.time", lambda: now)
     client = _client()
     channel = _channel(client)
     client.gql_request.return_value = [_ban_response(1, {
-        "isPermanent": False, "expiresAt": datetime.fromtimestamp(now + 60, timezone.utc).isoformat(),
+        "isPermanent": False, "expiresAt": datetime.fromtimestamp(now + 60, UTC).isoformat(),
     })]
     try:
         assert await client._channel_service.filter_banned_channels([channel]) == []
@@ -254,7 +254,7 @@ async def test_expired_timeout_is_discovered_again_after_failed_optional_check(m
 async def test_cache_clear_preserves_ban_on_failed_recheck_until_null_or_expiry(
     tmp_path, monkeypatch, permanent, release,
 ):
-    now = datetime(2026, 10, 9, tzinfo=timezone.utc).timestamp()
+    now = datetime(2026, 10, 9, tzinfo=UTC).timestamp()
     monkeypatch.setattr("src.models.channel.time", lambda: now)
     monkeypatch.setattr("src.services.channel_service.time", lambda: now)
     client = miner(tmp_path, monkeypatch)
@@ -263,7 +263,7 @@ async def test_cache_clear_preserves_ban_on_failed_recheck_until_null_or_expiry(
     client.websocket.start = AsyncMock()
     client._watch_service.watch_loop = AsyncMock()
     old, fresh = _channel(client), _channel(client)
-    expiry = datetime.fromtimestamp(now + 60, timezone.utc).isoformat()
+    expiry = datetime.fromtimestamp(now + 60, UTC).isoformat()
     client.gql_request = AsyncMock(return_value=[_ban_response(1, {
         "isPermanent": permanent, "expiresAt": expiry,
     })])
@@ -329,6 +329,57 @@ async def test_discovery_checks_all_batches_and_preserves_response_channel_ident
 
     assert [channel.id for channel in candidates] == list(range(1, 46, 2))
     assert client.gql_request.await_count == 3
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("known", [False, True])
+@pytest.mark.parametrize("rows", [(None, {"isPermanent": True}), ({"isPermanent": True}, None)])
+async def test_contradicting_rows_for_one_channel_confirm_a_ban_and_never_lift_one(known, rows):
+    client = _client()
+    channel = _channel(client)
+    if known:
+        channel.update_ban_status(_ban_response(1, {"isPermanent": True}))
+    client.gql_request.return_value = [_ban_response(1, row) for row in rows]
+    await client._channel_service.filter_banned_channels([channel])
+    assert channel.banned
+
+
+@pytest.mark.asyncio
+async def test_overlapping_checks_keep_the_ban_of_the_later_one():
+    # discovery, a manual preview and idle watching can check the same channel at the same time
+    client = _client()
+    service = client._channel_service
+    started, release = asyncio.Event(), asyncio.Event()
+
+    async def answer(_operations):
+        if started.is_set():
+            return [_ban_response(1, {"isPermanent": True})]
+        started.set()
+        await release.wait()
+        return [_ban_response(1, None)]
+
+    client.gql_request.side_effect = answer
+    first = asyncio.create_task(service.filter_banned_channels([_channel(client)]))
+    await started.wait()
+    second = asyncio.create_task(service.filter_banned_channels([_channel(client)]))
+    await asyncio.sleep(0)
+    release.set()
+    await first
+    assert await second == []
+    assert [channel.id for channel in service.banned_channels] == [1]
+
+
+@pytest.mark.asyncio
+async def test_a_reply_for_the_previous_account_bans_nothing():
+    client = _client()
+
+    async def answer(_operations):
+        client._channel_service.clear_bans()
+        return [_ban_response(1, {"isPermanent": True})]
+
+    client.gql_request.side_effect = answer
+    channel = _channel(client)
+    assert await client._channel_service.filter_banned_channels([channel]) == [channel]
 
 
 @pytest.mark.asyncio

@@ -57,6 +57,28 @@ def configure(client, action="enable", current="", password=PASSWORD, confirm=No
                        "password": password, "confirm_password": password if confirm is None else confirm})
 
 
+def test_manual_channel_preview_requires_auth_origin_and_valid_ids(protected, monkeypatch):
+    path = "/api/channels/manual"
+    body = {"game_id": 7}
+    lookup = AsyncMock(return_value=[SimpleNamespace(id=1, name="Sample", private="secret")])
+    monkeypatch.setattr(web, "gui_manager", MagicMock())
+    monkeypatch.setattr(web, "twitch_client", SimpleNamespace(manual_channels=SimpleNamespace(lookup=lookup)))
+    assert protected.post(path, json=body).status_code == 401
+    assert login(protected).status_code == 200
+    for headers in ({"Origin": "https://foreign.test"}, {"X-TDM-Request": ""}):
+        assert protected.post(path, headers=headers, json=body).status_code == 403
+    for invalid in (True, 0, 2**53, "secret", None):
+        response = protected.post(path, json={"game_id": invalid})
+        assert response.status_code == 422 and response.json() == {"detail": "invalid_request"}
+    lookup.assert_not_awaited()
+    assert protected.post(path, json=body).json() == {"channels": [{"id": 1, "name": "Sample"}]}
+    lookup.return_value = None
+    assert protected.post(path, json={**body, "channel_id": 3}).status_code == 409
+    lookup.side_effect = TimeoutError("secret")
+    response = protected.post(path, json=body)
+    assert response.status_code == 503 and "secret" not in response.text
+
+
 class TestDashboardAuth:
     def test_disabled_by_default_and_login_redirects(self, client):
         assert client.get("/").status_code == 200
@@ -76,6 +98,11 @@ class TestDashboardAuth:
         assert web.web_auth.authenticated(token)
         assert WebAuth(web.web_auth.path).authenticated(token)
         assert client.get("/").status_code == 200
+
+    def test_ignore_campaign_rejects_malformed_requests_without_echoing_input(self, client):
+        response = client.post("/api/campaigns/ignore", json={"campaign_id": 42, "ignored": "invalid"})
+        assert response.status_code == 422
+        assert response.json() == {"detail": "invalid_request"}
 
     def test_dashboard_redirect_and_all_protected_routes(self, protected):
         response = protected.get("/", follow_redirects=False)
@@ -295,6 +322,50 @@ class TestAuthStorageAndSockets:
         await sio.emit("private_update", {"secret": "must not leak"})
         assert "authenticated" not in sio.tokens
         assert not sio.expirations
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("revoked,first,second", [
+        (False, "channel_viewers", "channel_update"),
+        (True, "inventory_clear", "inventory_batch_update"),
+    ])
+    async def test_slow_disconnect_cannot_reorder_or_receive_updates(
+        self, tmp_path, hashed, monkeypatch, revoked, first, second
+    ):
+        auth = WebAuth(tmp_path / "auth.json")
+        auth.password_hash = hashed
+        sio = AuthSocketServer(auth)
+        peers = {}
+        for peer in ("valid", "stale", "excluded"):
+            peers[peer] = await sio.manager.connect(peer, "/")
+            sio.tokens[peers[peer]] = peer
+            auth.sessions[auth.digest(peer)] = time.time() + 60
+        if revoked:
+            del auth.sessions[auth.digest("stale")]
+        else:
+            auth.sessions[auth.digest("stale")] = time.time() - 1
+
+        closing, release = asyncio.Event(), asyncio.Event()
+        sent = []
+
+        async def hold_disconnect(peer, packet):
+            assert peer == "stale"
+            closing.set()
+            await release.wait()
+
+        async def record_event(peer, packet):
+            sent.append((peer, json.loads(packet.data[1:])[0]))
+
+        monkeypatch.setattr(sio, "_send_packet", hold_disconnect)
+        monkeypatch.setattr(sio, "_send_eio_packet", record_event)
+        pending = asyncio.create_task(sio.emit(first, {}, skip_sid=peers["excluded"]))
+        try:
+            await asyncio.wait_for(closing.wait(), 1)
+            # Socket.IO still lists the old connection until DISCONNECT finishes.
+            await asyncio.wait_for(sio.emit(second, {}, skip_sid=[peers["excluded"]]), 1)
+            assert sent == [("valid", first), ("valid", second)]
+        finally:
+            release.set()
+            await asyncio.wait_for(pending, 1)
 
     @pytest.mark.asyncio
     async def test_socket_deadline_disconnects_without_more_traffic(self, tmp_path, hashed, monkeypatch):

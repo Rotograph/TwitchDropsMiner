@@ -763,7 +763,7 @@ header h1 {
     cursor: pointer;
 }
 .campaign-toggle:hover { background: var(--bg-secondary); }
-.campaign-toggle:focus-visible, .inventory-add-game:focus-visible, .campaign-actions a:focus-visible {
+.campaign-toggle:focus-visible, .inventory-add-game:focus-visible, .inventory-ignore-campaign:focus-visible, .campaign-actions a:focus-visible {
     outline: 2px solid var(--accent-color); outline-offset: -3px;
 }
 .campaign-titles { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; min-width: 0; }
@@ -816,9 +816,27 @@ header h1 {
 }
 .inventory-add-game:hover { background: var(--bg-secondary); }
 .inventory-add-game:disabled { opacity: .6; cursor: wait; }
+.inventory-ignore-campaign {
+    align-self: flex-start; max-width: 100%; margin-top: 4px; padding: 6px 10px;
+    border: 1px solid var(--border-color); border-radius: 5px;
+    background: transparent; color: var(--text-secondary); font: inherit; font-size: 13px;
+    white-space: normal; overflow-wrap: anywhere; cursor: pointer; line-height: 1.4;
+}
+.inventory-ignore-campaign:hover { background: var(--bg-secondary); }
+.inventory-ignore-campaign.ignored { border-color: var(--accent-color); color: var(--accent-color); }
+.inventory-ignore-campaign:disabled { opacity: .6; cursor: wait; }
 .campaign-content { border-top: 1px solid var(--border-color); }
 .campaign-content .campaign-info { padding: 12px 16px 0; background: transparent; }
 .campaign-content .campaign-status { padding: 0; gap: 12px; flex-wrap: wrap; }
+/* Group by game: one card per game, its campaigns nested inside. */
+.campaign-group-items { display: flex; flex-direction: column; gap: 10px; padding: 10px; background: var(--bg-secondary); }
+.campaign-group-items .campaign-card { box-shadow: none; }
+.campaign-group-items .campaign-overview,
+.inventory-grid.list-view .campaign-group-items .campaign-overview { grid-template-rows: auto auto; }
+.campaign-group-items .campaign-game .game-icon, .campaign-group-items .campaign-game-name { display: none; }
+.campaign-group-items .campaign-subtitle { font-size: 14px; }
+/* Nested cards are narrower and no longer repeat the game name, so let the campaign name wrap instead of truncating. */
+.campaign-group-items .campaign-name-text { white-space: normal; overflow-wrap: anywhere; }
 .campaign-claim-modes {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
@@ -1321,6 +1339,27 @@ header h1 {
     margin-left: 10px;
 }
 
+.channel-preferences {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
+    gap: 16px;
+}
+
+.channel-preferences > div {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+}
+
+.channel-preferences h2 label {
+    display: inline;
+    margin: 0;
+}
+
+.channel-preferences textarea {
+    margin-top: auto;
+}
+
 .settings-section textarea {
     width: 100%;
     min-height: 110px;
@@ -1523,6 +1562,11 @@ header h1 {
 
 /* Reward types: one list for mined types and their optional preferred order */
 .reward-type-list { margin: 12px 0 0; max-width: 480px; }
+#cross-game-rewards { margin-top: 20px; border: 0; padding: 0; min-width: 0; }
+#cross-game-rewards legend { padding: 0; font-weight: 600; }
+#cross-game-rewards label { display: flex; margin: 0; gap: 0; }
+#cross-game-rewards label:has(:disabled) { opacity: .6; cursor: default; }
+#cross-game-rewards-error { color: var(--error-color); }
 .reward-type-row .reward-type-label { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; margin: 0; cursor: pointer; }
 .reward-type-row .reward-type-label input[type="checkbox"] { margin: 0; }
 .reward-type-excluded { color: var(--text-secondary); font-size: 12px; white-space: nowrap; }
@@ -2409,6 +2453,17 @@ header h1 {
     text-overflow: ellipsis;
 }
 
+#now-watching-channel[href] {
+    color: var(--text-primary);
+    text-decoration: underline;
+    text-underline-offset: 2px;
+}
+
+#now-watching-channel:focus-visible {
+    outline: 2px solid currentColor;
+    outline-offset: 2px;
+}
+
 #wanted-items-list {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
@@ -2553,6 +2608,39 @@ header h1 {
 
 .channels-list .empty-message {
     padding: 20px;
+}
+
+#manual-picker {
+    padding: 0 12px 8px;
+    font-size: 13px;
+}
+
+#manual-picker select {
+    width: 100%;
+    min-width: 0;
+    padding: 7px;
+    border: 1px solid var(--border-color);
+    border-radius: 6px;
+    color: var(--text-primary);
+    background: var(--bg-secondary);
+    font: inherit;
+    text-overflow: ellipsis;
+}
+
+#manual-label {
+    display: block;
+    margin-bottom: 5px;
+    color: var(--text-secondary);
+}
+
+#manual-choice:not([hidden]) {
+    display: flex;
+    margin-top: 6px;
+    gap: 6px;
+}
+
+#manual-result:not(:empty) {
+    margin-top: 6px;
 }
 
 .channel-item {
@@ -3155,6 +3243,8 @@ body.dark-mode { --points-accent-text: #bf94ff; --points-up-text: var(--success-
 .points-gain-up { color: var(--points-up-text); }
 .points-gain-reason, .points-gain-time { color: var(--text-secondary); font-size: 12px; }
 .points-gain-time { margin-left: 8px; white-space: nowrap; }
+.points-watched-total { display: block; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.points-watched-now { color: var(--text-secondary); font-size: 12px; }
 /* narrow screens: one stacked block per channel, so names never break inside a word */
 @media (max-width: 600px) {
     /* phones: one full-width button per line, so no label has to wrap */
@@ -3172,6 +3262,11 @@ body.dark-mode { --points-accent-text: #bf94ff; --points-up-text: var(--success-
     .points-channel-table .points-gain-reason { margin-left: 6px; }
     .points-channel-table .points-gain-time { display: block; margin-left: 0; }
     .points-channel-table .points-gain-none { display: none; }
+    .points-channel-table .points-watched { grid-column: 1 / -1; grid-row: 4; color: var(--text-secondary); font-size: 12px; }
+    .points-channel-table .points-watched-none { display: none; }
+    .points-channel-table .points-watched::before { content: attr(data-label) ": "; }
+    .points-channel-table .points-watched-total { display: inline; }
+    .points-channel-table .points-watched-now { margin-left: 6px; }
     .points-channel-table tr[aria-current="true"] { background: rgba(145, 70, 255, 0.07); box-shadow: inset 3px 0 0 var(--accent-color); }
     .points-channel-table tr[aria-current="true"] > td,
     .points-channel-table tr[aria-current="true"] > td:first-child { background: none; box-shadow: none; }

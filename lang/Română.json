@@ -146,7 +146,10 @@
             "show_preview": "Afișează miniatura",
             "hide_preview": "Ascunde miniatura",
             "preview_off": "Miniatura este oprită",
-            "preview_help": "Încarcă miniaturi Twitch și folosește trafic suplimentar. Oprită la fiecare încărcare a paginii."
+            "preview_help": "Încarcă miniaturi Twitch și folosește trafic suplimentar. Oprită la fiecare încărcare a paginii.",
+            "manual_excluded": "Urmărește o singură dată un joc exclus",
+            "manual_watch": "Urmărește",
+            "manual_unavailable": "Canal indisponibil. Verifică programul de minare și starea pauzei, apoi încearcă din nou."
         },
         "inventory": {
             "status": {
@@ -166,6 +169,10 @@
             "skipped_drops": "{count} omise",
             "ignored_keyword_reason": "Ignorat din cauza cuvântului-cheie: {keyword}",
             "ignored_precondition_reason": "Ignorat deoarece depinde de {drop}",
+            "ignored_campaign_reason": "Ignorat deoarece ai ignorat această campanie",
+            "ignore_campaign": "Ignoră campania",
+            "unignore_campaign": "Minează această campanie",
+            "ignore_campaign_error": "Campania ignorată nu a putut fi actualizată. Încearcă din nou.",
             "skipped_branch_reason": "Omis deoarece nicio recompensă ce poate fi minată nu depinde de acest drop.",
             "reward_grants": "Număr de obțineri: {count}",
             "filters": {
@@ -191,7 +198,9 @@
             "add_game_error": "Lista de minare nu a putut fi salvată. Încearcă din nou.",
             "link_account": "Asociază contul",
             "card_view": "Vizualizare carduri",
-            "list_view": "Vizualizare listă"
+            "list_view": "Vizualizare listă",
+            "group_by_game": "Grupează după joc",
+            "group_campaigns": "{count} campanii"
         },
         "settings": {
             "general": {
@@ -205,9 +214,9 @@
             "reload": "Reîncarcă",
             "games_to_watch": "Lista de minare",
             "games_help": "Selectați jocurile de urmărit. Ordinea contează - trageți pentru a reordona prioritatea (sus = prioritate maximă).",
-            "priority_list_only": "Doar lista de priorități (minează doar jocurile selectate)",
+            "priority_list_only": "Doar lista de priorități",
             "excluded_games": "Jocuri excluse",
-            "excluded_games_help": "Introduceți un nume complet de joc pe fiecare linie. Când „Doar lista de priorități” este dezactivat, aceste jocuri nu sunt minate automat. Jocurile din lista de minare sunt minate în continuare.",
+            "excluded_games_help": "Introduceți un nume complet de joc pe fiecare linie. Aceste jocuri sunt omise automat dacă nu se află în lista de minare.",
             "priority_list_only_save_error": "Opțiunea de prioritate a jocurilor nu a putut fi salvată. Încercați din nou.",
             "search_games": "Căutați jocuri...",
             "select_linked": "Selectează cele conectate",
@@ -269,6 +278,11 @@
             "allow_unlinked_campaigns": "Permite colectarea din campanii raportate ca neasociate",
             "allow_unlinked_campaigns_warning": "Avertisment: aceasta ocolește doar verificarea asocierii contului făcută de TDM. Nu asociază conturi și nu garantează progres pe Twitch, revendicări sau recompense în joc. TDM poate afișa minute estimate. Verifică inventarul Drops Twitch și asociază contul de joc corect pentru a primi recompense.",
             "allow_unlinked_campaigns_save_error": "Opțiunea de colectare fără asocierea contului nu a putut fi salvată. Încearcă din nou.",
+            "preferred_channels": "Canale preferate",
+            "preferred_channels_help": "Introdu până la 20 de nume de utilizator Twitch, câte unul pe rând. La aceeași prioritate și aceleași recompense, este ales primul canal disponibil.",
+            "preferred_channels_invalid": "Introdu cel mult 20 de nume de utilizator Twitch de maximum 25 de caractere fiecare. Folosește doar litere A–Z, cifre și linii de subliniere.",
+            "preferred_stream_tags": "Limbi sau etichete preferate",
+            "preferred_stream_tags_help": "Introdu un cod de limbă sau o etichetă pe rând, de exemplu ro, Română sau MMORPG. Ordinea canalelor are prioritate, apoi contează orice potrivire.",
             "prefer_followed_channels": "Preferă canalele pe care le urmăresc",
             "prefer_followed_channels_help": "Dacă mai multe canale live au aceeași prioritate și oferă aceleași dropuri, sunt preferate cele pe care le urmărești pe Twitch.",
             "prefer_followed_channels_save_error": "Opțiunea pentru canalele urmărite nu a putut fi salvată. Încearcă din nou.",
@@ -336,6 +350,9 @@
                 "test_connection": "Testare Conexiune"
             },
             "reward_priority_title": "Tipuri de recompense",
+            "cross_game_rewards_title": "Recompense din afara listei de minare",
+            "cross_game_rewards_help": "Când „Doar lista de priorități” este activat, aceste tipuri active sunt minate după jocurile din listă. Excluderile și cerințele de conectare a contului se aplică în continuare.",
+            "cross_game_rewards_error": "Nu s-au putut salva recompensele din afara listei. Încercați din nou.",
             "reward_priority_enable": "Preferă tipurile de recompense în această ordine",
             "reward_priority_rank": "Poziția pentru {type}",
             "reward_priority_not_mined": "Nu se minează",
@@ -493,6 +510,8 @@
             "col_live": "Stare",
             "col_balance": "Sold",
             "col_last_gain": "Ultimul câștig",
+            "col_watched": "Timp de vizionare",
+            "watching_for": "Vizionează de {time}",
             "live": "Live",
             "offline": "Offline",
             "no_channels": "Nu există canale în listă. Adaugă canale în Setări > Puncte.",
@@ -519,7 +538,7 @@
             "watch_slots": "Canale urmărite simultan",
             "watch_slots_one": "Unul: drops sau vizionare pasivă",
             "watch_slots_two": "Două: vizionare pasivă lângă drops",
-            "watch_slots_help": "Cu două, vizionarea pasivă rulează și cât timp se minează un drop: urmărește un canal din listă lângă canalul dropului. Al doilea loc folosește doar canale din listă pe care drops nu le pot folosi și a căror transmisiune nu listează nicio campanie pentru un joc pe care TDM îl minează și în care mai sunt drops de câștigat, astfel încât minarea drops își păstrează canalul. Asta dublează traficul video. Încă netestat live.",
+            "watch_slots_help": "Cu două, vizionarea pasivă rulează și cât timp se minează un drop: urmărește un canal din listă lângă canalul dropului. Al doilea loc folosește doar canale din listă pe care drops nu le pot folosi și a căror transmisiune nu listează nicio campanie pentru un joc pe care TDM îl minează și în care mai sunt drops de câștigat, astfel încât minarea drops își păstrează canalul. Când nu se poate mina nimic, urmărește două canale din listă simultan. Asta dublează traficul video. Încă netestat live.",
             "side_watching": "Urmărit (al doilea loc)",
             "side_idle_status": "Activ, dar al doilea loc nu vizionează nimic: {reasons}",
             "side_reason_count": "{reason}: {count}",
@@ -720,7 +739,8 @@
             "side_stopped": "Al doilea loc a oprit vizionarea {channel} ({reason})",
             "side_idle": "Al doilea loc nu vizionează nimic: canale în listă: {count} ({reasons})",
             "side_idle_none_live": "Al doilea loc nu vizionează nimic: niciun canal din listă nu este live",
-            "side_again": "Al doilea loc vizionează din nou {channel}"
+            "side_again": "Al doilea loc vizionează din nou {channel}",
+            "watch_unpaid": "Niciun punct de vizionare de la Twitch pe {channel} în {minutes} minute de vizionare"
         }
     }
 }

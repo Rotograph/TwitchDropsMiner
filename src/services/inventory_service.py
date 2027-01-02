@@ -30,7 +30,7 @@ from src.config.operations import (
     REWARD_HINTS_QUERY,
     REWARD_PROGRESS_QUERY,
 )
-from src.config.reward_priority import RewardPriority
+from src.config.reward_priority import CrossGameRewards, RewardPriority
 from src.exceptions import (
     ExitRequest,
     GQLException,
@@ -42,6 +42,7 @@ from src.i18n import _
 from src.models import DropsCampaign, RewardCampaign
 from src.models.reward_campaign import RewardLedger
 from src.services.game_order import TemporaryGameOrder
+from src.services.manual_channels import ManualChannels
 from src.utils import chunk
 
 
@@ -131,7 +132,10 @@ class InventoryService:
         self._twitch.gui.channels.clear()
         self._twitch.gui.clear_channel_selection()
 
-        self._twitch.clear_manual_mode("Local cache cleared")
+        had_choices = bool(self._twitch.manual_channels.games)
+        self._twitch.manual_channels.games.clear()
+        if not self._twitch.clear_manual_mode("Local cache cleared") and had_choices:
+            self._twitch.gui.broadcast_manual_mode_change(self._twitch.get_manual_mode_info())
         self._twitch.wanted_games.clear()
         self._clear_inventory_state()
         self._twitch.gui.set_games(set())
@@ -613,7 +617,6 @@ class InventoryService:
             _.t["gui"]["status"]["adding_campaigns"].format(counter=f"(0/{len(campaigns)})")
         )
         # Browsers rebuild the whole inventory grid for every inventory event, so send one.
-        # The tasks give the clear event above its turn, so it goes out before the batch.
         self._twitch.gui.inv.start_batch()
         add_campaign_tasks: list[asyncio.Task[None]] = [
             asyncio.create_task(self._twitch.gui.inv.add_campaign(campaign))
@@ -630,6 +633,9 @@ class InventoryService:
                 )
                 if self._twitch._state == State.EXIT:
                     raise ExitRequest()
+            # Completed adds may not suspend. Deliver pending cancellation inside
+            # this try and let even an empty reload queue its clear before the batch.
+            await asyncio.sleep(0)
         finally:
             for task in add_campaign_tasks:
                 task.cancel()
@@ -673,18 +679,15 @@ class InventoryService:
         Returns:
             The active DropsCampaign, or None if no campaign can be earned
         """
-        wanted_games = self._twitch.wanted_games
-        if not wanted_games:
-            return None
-
         watching_channel = self._twitch.watching_channel.get_with_default(channel)
         if watching_channel is None:
             # if we aren't watching anything, we can't earn any drops
             return None
 
+        wanted_games, inventory = ManualChannels.watch_inventory(self._twitch, watching_channel)
         wanted = set(wanted_games)
         campaigns: list[DropsCampaign] = [
-            campaign for campaign in self._twitch.inventory
+            campaign for campaign in inventory
             if campaign.game in wanted
             and campaign.can_earn(watching_channel)
             and campaign.can_progress_on(watching_channel)
@@ -695,7 +698,8 @@ class InventoryService:
 
         settings = self._twitch.settings
         policy = RewardPriority(settings)
-        selected = {name.lower() for name in settings.games_to_watch} if policy.enabled else set()
+        listed_first = policy.enabled or CrossGameRewards.active(settings)
+        selected = {name.lower() for name in settings.games_to_watch} if listed_first else set()
         order = getattr(self._twitch, "game_order", None)
 
         def rank(campaign: DropsCampaign) -> tuple[Any, ...]:
@@ -703,10 +707,8 @@ class InventoryService:
             return (
                 # The temporary dashboard order first, then the saved rules.
                 order.rank(name) if isinstance(order, TemporaryGameOrder) and order.active else 0,
-                (
-                    name.lower() not in selected, policy.campaign_key(campaign),
-                    wanted_games.index(campaign.game),
-                ) if policy.enabled else (),
+                name.lower() not in selected,
+                (policy.campaign_key(campaign), wanted_games.index(campaign.game)) if policy.enabled else (),
                 campaign.remaining_minutes,
             )
 

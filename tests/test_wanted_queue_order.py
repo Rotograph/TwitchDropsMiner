@@ -33,7 +33,7 @@ class TestTemporaryGameOrder:
         assert TemporaryGameOrder.normalize([" Rust ", "", "rust", "Minecraft", "  "]) == ["Rust", "Minecraft"]
 
     @pytest.mark.parametrize("value", [
-        "Rust", None, [1], ["ok", None], ["x" * 201], ["g%d" % i for i in range(201)],
+        "Rust", None, [1], ["ok", None], ["x" * 201], [f"g{i}" for i in range(201)],
     ])
     def test_normalize_rejects_invalid_input(self, value):
         with pytest.raises(ValueError):

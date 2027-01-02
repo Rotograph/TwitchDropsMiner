@@ -12,7 +12,7 @@ import aiohttp
 
 from src.config import GQLRawQuery
 from src.exceptions import MinerException
-from src.utils import ExponentialBackoff, task_wrapper
+from src.utils import ExponentialBackoff, request_proxy, task_wrapper
 
 
 if TYPE_CHECKING:
@@ -148,7 +148,10 @@ class ChatPresence:
             return False
         session = await self._twitch.get_session()
         joined = False
-        async with session.ws_connect(CHAT_URL, proxy=self._twitch.settings.proxy or None) as ws:
+        async with session.ws_connect(CHAT_URL, proxy=request_proxy(self._twitch.settings.proxy)) as ws:
+            if not self._wanted(channel):
+                # turned off, paused or switched while it connected: no join, and _run() decides again
+                return True
             await ws.send_str(f"PASS oauth:{token}")
             await ws.send_str(f"NICK {login}")
             await ws.send_str(f"JOIN #{channel.login}")

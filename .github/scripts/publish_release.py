@@ -8,9 +8,9 @@ import json
 import re
 import subprocess
 import tarfile
+import tomllib
 from pathlib import Path
 
-import tomllib
 from prepare_helper_release import HelperRelease
 
 

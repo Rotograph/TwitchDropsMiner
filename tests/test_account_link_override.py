@@ -1,6 +1,6 @@
 """Account-link override changes eligibility without inventing linkage or progress."""
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -62,7 +62,7 @@ def test_override_requires_explicit_true(value):
 def test_override_keeps_other_mining_guards(blocker):
     twitch, campaign, channel = make_campaign(True)
     drop = next(iter(campaign.drops))
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     if blocker == "offline":
         channel = _channel(twitch, online=False)
     elif blocker == "wrong_category":

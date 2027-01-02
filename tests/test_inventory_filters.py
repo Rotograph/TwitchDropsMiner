@@ -3,7 +3,7 @@ import json
 import re
 import subprocess
 import unittest
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
@@ -49,7 +49,7 @@ class TestInventoryDropUpdates(unittest.IsolatedAsyncioTestCase):
         broadcaster = MagicMock()
         broadcaster.emit = AsyncMock()
         manager = InventoryManager(broadcaster)
-        starts_at = datetime(2026, 1, 1, tzinfo=timezone.utc)
+        starts_at = datetime(2026, 1, 1, tzinfo=UTC)
         ends_at = starts_at + timedelta(days=1)
         campaign = SimpleNamespace(
             id="campaign-1",
@@ -60,6 +60,7 @@ class TestInventoryDropUpdates(unittest.IsolatedAsyncioTestCase):
             starts_at=starts_at,
             ends_at=ends_at,
             linked=True,
+            ignored=False,
             active=True,
             upcoming=False,
             expired=False,
@@ -196,6 +197,25 @@ def test_campaign_filter_behavior_matrix():
             filter_changes={"show_benefit_item": False, "show_benefit_badge": True},
         ),
         case(expected=False, campaign_changes={"mining_finished": True}),
+        case(expected=True, campaign_changes={"mining_finished": True, "ignored": True}),
+        # Undo was saved, but the next inventory batch has not replaced the old drop data yet.
+        case(
+            expected=True, campaign_changes={
+                "mining_finished": True, "ignored": False, "drops": [{"ignored_reason": "campaign"}],
+            },
+        ),
+        case(
+            expected=True,
+            campaign_changes={"mining_finished": True, "drops": [{"claim_held": True}]},
+        ),
+        case(
+            expected=False, filter_changes={"link_status": "linked"},
+            campaign_changes={"mining_finished": True, "ignored": True, "linked": None},
+        ),
+        case(
+            expected=False, filter_changes={"show_active": True},
+            campaign_changes={"mining_finished": True, "ignored": True, "upcoming": True},
+        ),
         case(
             expected=True,
             campaign_changes={"mining_finished": True},

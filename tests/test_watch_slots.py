@@ -98,6 +98,36 @@ async def test_side_mode_watches_its_pick_in_the_second_slot_and_leaves_the_drop
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("succeeded", [True, False])
+async def test_the_second_slot_counts_only_successful_polls_as_watch_time(succeeded):
+    a = chan(1, "a")
+    svc, tw = side_service([a])
+    a.send_watch.return_value = succeeded
+    seen = []
+    svc.history.watch = lambda *args: seen.append(args)
+    svc.enter(side=True)
+    await settle()
+    await stopped(svc)
+    assert (set(seen) == {(1, "a")}) is succeeded and bool(seen) is succeeded
+
+
+def test_watch_time_is_recorded_for_listed_channels_and_saved_while_idle_watching_is_off():
+    a = chan(1, "a")
+    svc, tw = side_service([a])
+    account = tw.logged_in_user_id()
+    svc.history.save = MagicMock()
+    svc.record_watched(chan(2, "unlisted"))
+    assert svc.history.channels == {}
+    svc.record_watched(a)
+    assert svc.history.account == account and svc.history.watched("a") == 0
+    svc.history.save.assert_called_once_with(tw.settings.idle_channels)
+    assert tw.gui.points.refresh.call_count == 2
+    tw.logged_in_user_id = lambda: None
+    svc.record_watched(a)
+    svc.history.save.assert_called_once()
+
+
+@pytest.mark.asyncio
 async def test_drop_usable_drop_channel_and_mined_campaign_channels_are_never_side_picks():
     drop, usable, enabled, ok = chan(1, "d"), chan(2, "u"), chan(3, "e", drops=True), chan(4, "ok")
     svc, tw = side_service([drop, usable, enabled, ok], drop=drop)
@@ -530,8 +560,9 @@ async def test_points_tab_shows_the_side_slot_row():
     twitch = SimpleNamespace(
         channels={1: a, 2: b}, settings=SimpleNamespace(idle_channels=["a", "b"]),
         idle_watch=SimpleNamespace(balances={}, points_paused=False, active=True, history=PointsHistory(),
-                                   side_channel=b, side_idle=None,
+                                   side=True, side_channel=b, side_idle=None,
                                    idle_watched=lambda channel_id: b if channel_id == 2 else None),
+        watching_channel=SimpleNamespace(get_with_default=lambda default: default),
     )
     points = PointsManager(AsyncMock(), twitch, MagicMock())
     assert [row["side"] for row in points.get_state()["channels"]] == [False, True]
@@ -1428,3 +1459,174 @@ async def test_quiet_restart_after_a_reload_logs_nothing(caplog):
     assert second_slot_lines(caplog) == []
     assert caplog.text.count("Idle watching A in the second slot") == 0
     await stopped(svc)
+
+
+# --- two channels at a time when nothing can be mined (main mode) ---
+
+
+def main_service(live, *, slots=2, **options):
+    svc, tw = loop_service(live, idle=tuple(c.login for c in live))
+    tw.settings.watch_slots = slots
+    for key, value in ({"idle_streak_first": False} | options).items():
+        setattr(tw.settings, key, value)
+    tw.gql_request = AsyncMock(return_value={})
+    return svc, tw
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("slots", "second"), [(1, None), (2, "b")])
+async def test_main_mode_watches_a_second_channel_only_with_two_slots(slots, second):
+    a, b, c = chan(1, "a"), chan(2, "b"), chan(3, "c")
+    svc, tw = main_service([a, b, c], slots=slots)
+    svc.enter()
+    await settle()
+    assert tw._watching is a and svc.watched is a
+    assert (svc.side_channel and svc.side_channel.login) == second
+    assert (b.send_watch.await_count >= 2) is (slots == 2)
+    a.send_watch.assert_not_awaited()
+    c.send_watch.assert_not_awaited()
+    await stopped(svc)
+    assert svc.side_channel is None and svc._side_task is None
+
+
+@pytest.mark.asyncio
+async def test_the_second_slot_keeps_the_best_channel_while_the_first_makes_visits():
+    a, b = chan(1, "a"), chan(2, "b")
+    svc, tw = main_service([a, b], idle_streak_first=True)
+    svc.visited = {a.broadcast_id: a.id}
+    svc.enter()
+    await settle()
+    assert svc.visit is not None and svc.visit.channel_id == b.id
+    assert tw._watching is b and svc.side_channel is a
+    svc.visit.done = True
+    svc.poke()
+    await settle()
+    # the visit is over: the first slot takes the best channel back, the second one the next
+    assert tw._watching is a and svc.side_channel is b
+    await stopped(svc)
+
+
+@pytest.mark.asyncio
+async def test_the_second_slot_in_main_mode_follows_limits_and_live_channels():
+    a, b, c = chan(1, "a"), chan(2, "b"), chan(3, "c")
+    live = [a, b, c]
+    svc, tw = main_service(live)
+    tw.settings.idle_channel_options = {"b": {"streak_only": True}}
+    svc.enter()
+    await settle()
+    assert svc.side_channel is c
+    live.remove(c)
+    c.online = False
+    await settle()
+    assert tw._watching is a and svc.side_channel is None
+    await stopped(svc)
+
+
+@pytest.mark.asyncio
+async def test_both_slots_end_when_a_drop_channel_shows_up():
+    a, b = chan(1, "a"), chan(2, "b")
+    svc, tw = main_service([a, b])
+    svc.enter()
+    await settle()
+    assert svc.side_channel is b
+    tw.can_watch.return_value = True
+    await settle()
+    tw.change_state.assert_called_with(State.CHANNEL_SWITCH)
+    assert not svc.active and svc.side_channel is None and svc._side_task is None
+
+
+@pytest.mark.asyncio
+async def test_a_streak_earned_in_the_second_slot_needs_no_visit():
+    a, b = chan(1, "a"), chan(2, "b")
+    svc, tw = main_service([a, b], idle_streak_first=True)
+    tw.channels = {1: a, 2: b}
+    svc.enter()
+    await settle()
+    assert svc.visit.channel_id == a.id and svc.side_channel is b
+    await svc._points_earned({
+        "channel_id": "2", "point_gain": {"total_points": 450, "reason_code": "WATCH_STREAK"}, "balance": {"balance": 900},
+    })
+    assert svc.visited[b.broadcast_id] == b.id and not svc.visit.done
+    svc.visit.done = True
+    svc.poke()
+    await settle()
+    assert svc.visit is None and tw._watching is a and svc.side_channel is b
+    await stopped(svc)
+
+
+# --- a watch Twitch does not pay for ---
+
+
+def watch_minutes(svc, channel, clock, minutes):
+    for _ in range(minutes * 6):
+        clock[0] += 10
+        svc.record_watched(channel)
+
+
+def unpaid_service(live):
+    svc, tw = main_service(live)
+    tw.channels = {c.id: c for c in live}
+    clock = [1000.0]
+    svc.history._monotonic = lambda: clock[0]
+    for channel in live:
+        svc.record_watched(channel)
+    return svc, tw, clock
+
+
+async def earn(svc, channel, reason):
+    await svc._points_earned({
+        "channel_id": str(channel.id), "point_gain": {"total_points": 10, "reason_code": reason}, "balance": {"balance": 9},
+    })
+
+
+def test_an_unpaid_watch_warns_once_per_broadcast(caplog):
+    a, b = chan(1, "a"), chan(2, "b")
+    svc, tw, clock = unpaid_service([a, b])
+    watch_minutes(svc, a, clock, 14)
+    assert points_lines(tw, "watch_unpaid") == []
+    watch_minutes(svc, a, clock, 30)
+    assert points_lines(tw, "watch_unpaid") == [{"channel": "A", "minutes": 15}]
+    assert caplog.text.count("No watch points from Twitch on A in 15 minutes of watching") == 1
+    a.broadcast_id = 11
+    watch_minutes(svc, a, clock, 16)
+    assert len(points_lines(tw, "watch_unpaid")) == 2
+    # time that is not watched does not count
+    clock[0] += 7200
+    watch_minutes(svc, b, clock, 10)
+    assert len(points_lines(tw, "watch_unpaid")) == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("reason", "warnings"), [("WATCH", 0), ("WATCH_STREAK", 0), ("CLAIM", 1), ("RAID", 1)])
+async def test_only_a_watch_payout_of_the_channel_restarts_the_unpaid_count(reason, warnings):
+    a, b = chan(1, "a"), chan(2, "b")
+    svc, tw, clock = unpaid_service([a, b])
+    for _ in range(4):
+        watch_minutes(svc, a, clock, 5)
+        await earn(svc, a, reason)
+        await earn(svc, b, "WATCH")
+    assert len(points_lines(tw, "watch_unpaid")) == warnings
+
+
+@pytest.mark.asyncio
+async def test_a_payout_after_the_warning_allows_a_new_one():
+    a = chan(1, "a")
+    svc, tw, clock = unpaid_service([a])
+    watch_minutes(svc, a, clock, 20)
+    await earn(svc, a, "WATCH")
+    watch_minutes(svc, a, clock, 20)
+    assert len(points_lines(tw, "watch_unpaid")) == 2
+    svc.reset()
+    assert svc._paid == {}
+
+
+def test_a_channel_listed_again_during_one_broadcast_still_warns():
+    a = chan(1, "a")
+    svc, tw, clock = unpaid_service([a])
+    watch_minutes(svc, a, clock, 10)
+    svc._paid[1] = (a.broadcast_id, svc.history.watched("a"))
+    svc.history.channels.clear()
+    watch_minutes(svc, a, clock, 9)
+    assert points_lines(tw, "watch_unpaid") == []
+    watch_minutes(svc, a, clock, 9)
+    assert points_lines(tw, "watch_unpaid") == [{"channel": "A", "minutes": 15}]

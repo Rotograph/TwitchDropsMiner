@@ -11,7 +11,7 @@ Covers the review findings:
 
 import asyncio
 import unittest
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from src.config.settings import Settings
@@ -245,7 +245,7 @@ class TestNotificationGatedOnClaim(unittest.IsolatedAsyncioTestCase):
         self.campaign.linked = False
         await self.service.process_drops(1, self._claim_message())
         self.campaign.linked = True
-        self.campaign.ends_at = datetime.now(timezone.utc) - timedelta(hours=25)
+        self.campaign.ends_at = datetime.now(UTC) - timedelta(hours=25)
         self.assertFalse(self.drop.can_claim)
         self.twitch.gql_request.assert_not_awaited()
         self.sent.assert_not_awaited()

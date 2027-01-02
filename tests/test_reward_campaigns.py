@@ -4,7 +4,7 @@ import asyncio
 import json
 import re
 from contextlib import suppress
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -33,7 +33,7 @@ CAMPAIGN_ID = "b7669f9e-c69c-4a9b-a3b2-36266c1bdfc0"
 NO_WINDOWS: dict = {}
 GROUP_ID = "2283245e-d15c-11f1-8cdd-0a58a9feac02"
 CLAIM_ID = f"uid#{CAMPAIGN_ID}#{GROUP_ID}"
-NOW = datetime.now(timezone.utc)
+NOW = datetime.now(UTC)
 
 
 def _iso(delta):
@@ -69,6 +69,7 @@ def _twitch(**settings):
             discord_webhook_url="", **settings,
         ),
         gui=MagicMock(),
+        idle_watch=MagicMock(),
         request_inventory_refresh=MagicMock(),
         request_games_update=MagicMock(),
         get_auth=AsyncMock(return_value=SimpleNamespace(user_id="uid")),
@@ -304,7 +305,9 @@ def test_can_watch_without_drops_flag_only_for_reward_category():
 async def test_fetch_reward_campaigns_reads_progress_next_to_a_game_specific_campaign():
     twitch = _twitch()
     twitch.gql_request = _gql(_progress_response({"status": "IN_PROGRESS", "currentMinutesWatched": 5}), campaigns={
-        "data": {"rewardCampaignsAvailableToUser": [_data(), {**_data(sitewide=False), "id": "game", "summary": ""}]},
+        "data": {"rewardCampaignsAvailableToUser": [
+            _data(), {**_data(sitewide=False), "id": "game", "summary": "Watch any streamer of this game"},
+        ]},
     })
     built = await InventoryService(twitch).fetch_reward_campaigns()
     assert [(c.id, c.sitewide) for c in built] == [(CAMPAIGN_ID, True), ("game", False)]
@@ -721,7 +724,7 @@ async def test_attribute_errors_are_contained():
 
 
 def test_window_that_cannot_finish_before_campaign_end_is_finished():
-    ends = datetime.strptime(_data()["endsAt"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+    ends = datetime.strptime(_data()["endsAt"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
     late = (ends - timedelta(seconds=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
     campaign = _build({"status": "CLAIMED", "nextEligibleAt": late})
     assert _drop(campaign).is_claimed and campaign.finished
@@ -1050,7 +1053,7 @@ async def test_loading_batches_progress_and_campaigns_into_one_request():
 
 # Goals that cannot be finished before the campaign ends
 def _state(progress, goal=60, *, ends_in):
-    return RewardCampaign.reward_state(progress, goal, datetime.now(timezone.utc) + ends_in)
+    return RewardCampaign.reward_state(progress, goal, datetime.now(UTC) + ends_in)
 
 
 def test_next_window_is_checked_from_now_not_from_a_past_wait_time():
@@ -1524,7 +1527,7 @@ def _assert_held(campaign, at_least=timedelta(hours=5, minutes=55), at_most=time
     drop = _drop(campaign)
     assert not drop.can_earn()
     assert not drop.is_claimed
-    assert at_least < drop.starts_at - datetime.now(timezone.utc) <= at_most
+    assert at_least < drop.starts_at - datetime.now(UTC) <= at_most
 
 
 @pytest.mark.parametrize("reading", [BELOW, None])
@@ -1593,7 +1596,7 @@ def test_an_expired_hold_is_mined_again_and_can_hold_again(caplog):
     twitch, ledger = _twitch(), RewardLedger()
     _hold(twitch, ledger, BELOW)
     signature = ledger.uncredited[GROUP_ID][0]
-    ledger.uncredited[GROUP_ID] = (signature, datetime.now(timezone.utc) - timedelta(minutes=1), True)
+    ledger.uncredited[GROUP_ID] = (signature, datetime.now(UTC) - timedelta(minutes=1), True)
     assert _drop(_uncredited_build(twitch, ledger, BELOW)).can_earn()
     assert not ledger.uncredited
     with caplog.at_level("INFO", logger="TwitchDrops"):
@@ -1605,14 +1608,14 @@ def test_an_expired_hold_is_mined_again_and_can_hold_again(caplog):
 def test_an_expired_hold_met_on_a_tick_gives_way_to_a_new_pending_cutoff():
     twitch, ledger = _twitch(), RewardLedger()
     campaign = _uncredited_build(twitch, ledger, BELOW)
-    ledger.uncredited[GROUP_ID] = (BELOW_SIGNATURE, datetime.now(timezone.utc) - timedelta(minutes=1), True)
+    ledger.uncredited[GROUP_ID] = (BELOW_SIGNATURE, datetime.now(UTC) - timedelta(minutes=1), True)
     _run_to_cutoff(campaign, twitch, BELOW)
     assert ledger.uncredited[GROUP_ID][2] is False
 
 
 def test_setting_a_hold_prunes_expired_holds_of_other_groups():
     twitch, ledger = _twitch(), RewardLedger()
-    past = datetime.now(timezone.utc) - timedelta(hours=1)
+    past = datetime.now(UTC) - timedelta(hours=1)
     ledger.uncredited["old"] = (BELOW_SIGNATURE, past, True)
     ledger.uncredited["old pending"] = (BELOW_SIGNATURE, past, False)
     _hold(twitch, ledger, BELOW)
@@ -1632,9 +1635,9 @@ def test_the_retry_never_skips_the_last_finishable_attempt():
 
 def test_no_hold_when_the_last_finishable_start_has_passed():
     twitch, ledger = _twitch(), RewardLedger()
-    ledger.uncredited[GROUP_ID] = (BELOW_SIGNATURE, datetime.now(timezone.utc) + timedelta(hours=6), False)
+    ledger.uncredited[GROUP_ID] = (BELOW_SIGNATURE, datetime.now(UTC) + timedelta(hours=6), False)
     campaign = _uncredited_build(twitch, ledger, BELOW)
-    campaign.ends_at = datetime.now(timezone.utc) + timedelta(minutes=30)
+    campaign.ends_at = datetime.now(UTC) + timedelta(minutes=30)
     # Called directly: a tick never gets here, because an unfinishable goal is not bumped.
     campaign._track_uncredited(_drop(campaign), BELOW_SIGNATURE, True, False)
     assert ledger.uncredited[GROUP_ID][2] is False
@@ -1686,30 +1689,30 @@ def test_stale_at_goal_reading_records_only_the_stale_memo():
 def test_a_hold_does_not_change_a_granted_state():
     twitch, ledger = _twitch(), RewardLedger()
     signature = RewardCampaign._reading_signature(GRANTED, None)
-    ledger.uncredited[GROUP_ID] = (signature, datetime.now(timezone.utc) + timedelta(hours=6), True)
+    ledger.uncredited[GROUP_ID] = (signature, datetime.now(UTC) + timedelta(hours=6), True)
     drop = _drop(_uncredited_build(twitch, ledger, GRANTED))
     assert drop.is_claimed
-    assert drop.starts_at < datetime.now(timezone.utc)
+    assert drop.starts_at < datetime.now(UTC)
 
 
 def test_a_hold_does_not_change_a_waiting_window():
     twitch, ledger = _twitch(), RewardLedger()
     window = {GROUP_ID: _iso(timedelta(hours=1))}
     signature = RewardCampaign._reading_signature(GRANTED, window[GROUP_ID])
-    ledger.uncredited[GROUP_ID] = (signature, datetime.now(timezone.utc) + timedelta(hours=6), True)
+    ledger.uncredited[GROUP_ID] = (signature, datetime.now(UTC) + timedelta(hours=6), True)
     drop = _drop(_uncredited_build(twitch, ledger, GRANTED, windows=window))
-    assert drop.starts_at - datetime.now(timezone.utc) < timedelta(hours=2)
+    assert drop.starts_at - datetime.now(UTC) < timedelta(hours=2)
 
 
 def test_an_expired_pending_entry_is_replaced_by_a_new_one():
     twitch, ledger = _twitch(), RewardLedger()
     campaign = _uncredited_build(twitch, ledger, BELOW)
-    stamp = datetime.now(timezone.utc) - timedelta(minutes=1)
+    stamp = datetime.now(UTC) - timedelta(minutes=1)
     ledger.uncredited[GROUP_ID] = (BELOW_SIGNATURE, stamp, False)
     _run_to_cutoff(campaign, twitch, BELOW)
     # Without the expiry this second cutoff would turn the old pending entry into a hold.
     assert ledger.uncredited[GROUP_ID][2] is False
-    assert ledger.uncredited[GROUP_ID][1] > datetime.now(timezone.utc)
+    assert ledger.uncredited[GROUP_ID][1] > datetime.now(UTC)
 
 
 @pytest.mark.parametrize("cutoffs", [1, 2])
@@ -1878,7 +1881,7 @@ def test_unfinishable_goal_is_not_mineable_not_wanted_and_not_earnable_within_th
     data = {**_data(), "endsAt": _iso(timedelta(minutes=30))}
     campaign = RewardCampaign.from_reward_campaign(twitch, data, {}, "uid")
     drop = _drop(campaign)
-    assert not drop.is_mineable and not drop._can_earn_within(datetime.now(timezone.utc) + timedelta(hours=1))
+    assert not drop.is_mineable and not drop._can_earn_within(datetime.now(UTC) + timedelta(hours=1))
     assert drop.get_wanted_unclaimed_benefits({}) == []
     assert not campaign.mineable_watch_drops
     assert InventoryManager._serialize_drop(drop)["is_mineable"] is False
@@ -1972,7 +1975,7 @@ async def test_completed_campaign_without_an_earnable_reading_is_not_built(readi
 @pytest.mark.asyncio
 async def test_completed_campaign_whose_reading_is_held_or_unfinishable_is_not_built():
     service = InventoryService(_twitch())
-    until = datetime.now(timezone.utc) + timedelta(hours=1)
+    until = datetime.now(UTC) + timedelta(hours=1)
     service._reward_ledger.uncredited[GROUP_ID] = (BELOW_SIGNATURE, until, True)
     assert await _load(_progress_response(BELOW), service=service, completed=(CAMPAIGN_ID,)) == []
     ending = {**_data(), "endsAt": _iso(timedelta(minutes=30))}

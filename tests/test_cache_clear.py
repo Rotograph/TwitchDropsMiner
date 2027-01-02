@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 from collections import OrderedDict, deque
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any, cast
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -13,6 +13,7 @@ from fastapi import HTTPException
 from src.config import State, WebsocketTopic
 from src.core.client import Twitch
 from src.services.inventory_service import InventoryService
+from src.services.manual_channels import ManualChannels
 from src.services.watch_service import WatchService
 from src.utils import AwaitableValue
 from src.web import app as web_app_module
@@ -37,7 +38,7 @@ def _make_cache_test_client() -> tuple[Any, dict[str, object], MagicMock, MagicM
     twitch.inventory = [object()]
     twitch._campaigns = {"campaign-a": object()}
     twitch._drops = {"drop-a": object()}
-    twitch._mnt_triggers = deque([datetime.now(timezone.utc)])
+    twitch._mnt_triggers = deque([datetime.now(UTC)])
     twitch.wanted_games = [game]
     twitch.channels = OrderedDict([(channel.id, channel)])
     twitch.watching_channel = AwaitableValue()
@@ -45,6 +46,9 @@ def _make_cache_test_client() -> tuple[Any, dict[str, object], MagicMock, MagicM
     twitch._watching_restart = asyncio.Event()
     twitch._manual_target_channel = channel
     twitch._manual_target_game = game
+    twitch.manual_channels = ManualChannels(twitch)
+    twitch.manual_channels.games = {123: game}
+    twitch._manual_excluded_game = game
     twitch._channel_service = SimpleNamespace(picked_channel_id=channel.id)
 
     twitch.websocket = MagicMock(name="websocket")
@@ -58,6 +62,7 @@ def _make_cache_test_client() -> tuple[Any, dict[str, object], MagicMock, MagicM
             clear=MagicMock(name="channels_clear"),
             clear_watching=MagicMock(name="clear_watching"),
         ),
+        points=MagicMock(name="points"),
         inv=SimpleNamespace(clear=MagicMock(name="inventory_clear")),
         progress=SimpleNamespace(stop_timer=MagicMock(name="stop_timer")),
     )
@@ -88,6 +93,8 @@ def test_clear_cached_state_discards_only_derived_runtime_state():
     assert twitch._watching_restart.is_set()
     assert twitch._manual_target_channel is None
     assert twitch._manual_target_game is None
+    assert twitch._manual_excluded_game is None
+    assert not twitch.manual_channels.games
     assert twitch._channel_service.picked_channel_id is None
     assert twitch._mnt_task is None
 
@@ -121,7 +128,7 @@ async def test_inventory_replacement_removes_stale_campaign_lookup_entries():
         _drops={"stale-drop": object()},
         _campaigns={"stale-campaign": object()},
         inventory=[object()],
-        _mnt_triggers=deque([datetime.now(timezone.utc)]),
+        _mnt_triggers=deque([datetime.now(UTC)]),
         _mnt_task=None,
         _state=State.IDLE,
         gui=SimpleNamespace(

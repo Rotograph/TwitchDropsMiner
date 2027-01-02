@@ -13,6 +13,8 @@ from aiohttp import web
 from aiohttp.test_utils import TestServer
 
 from src.api import GQLClient, HTTPClient
+from src.auth.browser_session import BrowserSession
+from src.auth.imported_session import SessionTransport
 from src.auth.session_bundle import SessionError
 from src.config import GQL_OPERATIONS, State
 from src.config.client_info import ClientType
@@ -20,7 +22,7 @@ from src.diagnostics import Diagnostics
 from src.exceptions import ExitRequest, GQLException, RequestException
 from src.services.inventory_service import INVENTORY_RETRY_DELAY, InventoryService
 from tests.test_auto_claim import _campaign_payload
-from tests.test_drop_claim_correctness import _campaign, _drop
+from tests.test_drop_claim_correctness import _campaign, _drop, _twitch
 from tests.test_watched_channel_recovery import LIVE, _channel, _reloading_miner, _run
 
 
@@ -312,7 +314,7 @@ async def _http_gql(body, content_type):
 
     async def reply(request):
         reply_count()
-        return web.Response(status=403, body=body, content_type=content_type)
+        return web.Response(status=403, body=body, headers={"Content-Type": content_type})
 
     app = web.Application()
     app.router.add_post("/gql", reply)
@@ -337,6 +339,72 @@ async def test_unreadable_reply_is_a_failed_request(body, content_type):
     reply_count.assert_called_once()
 
 
+@pytest.fixture
+def claim_reply(request, monkeypatch):
+    # The nesting limit differs between Python builds. Exercise the decoder
+    # exception directly without relying on a particular stack size.
+    if request.param is RecursionError:
+        monkeypatch.setattr(aiohttp.ClientResponse, "json", AsyncMock(side_effect=RecursionError))
+        return b"[]", "application/json"
+    return request.param
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("claim_reply", [
+    (b"<html>Forbidden</html>", "text/html"),
+    (b'{"data":', "application/json"),
+    (b"", "application/json"),
+    (b"null", "application/json"),
+    (b'{}', "application/json; charset=base64"),
+    RecursionError,
+    (b'{"errors":[{"message":"unconfirmed"}]}', "application/json"),
+], indirect=True)
+async def test_unreadable_claim_waits_for_fresh_inventory(claim_reply):
+    twitch = _twitch()
+    payload = _drop("a", minutes=60, instance="from-twitch")
+    drop = _campaign(twitch, payload).timed_drops["a"]
+    async with _http_gql(*claim_reply) as (client, reply_count):
+        twitch.gql_request = client.request
+        with patch("src.models.drop.monotonic", return_value=10.0):
+            assert not await drop.claim()
+        assert not await drop.claim()
+        stale = _campaign(twitch, payload).timed_drops["a"]
+        stale.reconcile_claim(9.0)
+        assert not await stale.claim()
+        payload["self"]["isClaimed"] = True
+        fresh = _campaign(twitch, payload).timed_drops["a"]
+        fresh.reconcile_claim(11.0)
+        assert await fresh.claim()
+        assert not twitch.drop_claims.uncertain_at
+    reply_count.assert_called_once()
+    twitch.drop_history.record.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("claim_reply", [
+    (b'{}', "application/json; charset=base64"),
+    RecursionError,
+], indirect=True)
+async def test_web_session_reports_unreadable_json(claim_reply, monkeypatch):
+    body, content_type = claim_reply
+
+    async def reply(request):
+        return web.Response(body=body, headers={"Content-Type": content_type})
+
+    app = web.Application()
+    app.router.add_post("/gql", reply)
+    async with TestServer(app) as server:
+        monkeypatch.setattr(BrowserSession, "GQL_URL", str(server.make_url("/gql")))
+        transport = SessionTransport()
+        try:
+            with pytest.raises(SessionError) as error:
+                await transport.request("POST", BrowserSession.GQL_URL, headers={}, body={})
+            assert error.value.code == "REQUEST"
+            assert error.value.diagnostic.reason == "invalid_json"
+        finally:
+            await transport.close()
+
+
 @pytest.mark.asyncio
 async def test_unreadable_claim_reply_does_not_stop_the_miner(tmp_path, monkeypatch):
     client, watched = _reloading_miner(
@@ -357,8 +425,11 @@ async def test_unreadable_claim_reply_does_not_stop_the_miner(tmp_path, monkeypa
 
         client.gql_request = request
         await _run(client)
+        drop = campaign.timed_drops["a"]
+        assert not drop.claim_refused and drop.can_earn()
+        await drop.retry_claim()
     reply_count.assert_called_once()
-    assert not campaign.timed_drops["a"].is_claimed
+    assert not drop.is_claimed
     assert client.watching_channel.get_with_default(None).id == watched.id
 
 

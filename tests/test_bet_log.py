@@ -12,6 +12,10 @@ from src.services.bet_log import BET_ENTRIES_SENT, BET_LOG_DAYS, PENDING_SECONDS
 
 T0 = 1_800_000_000.0
 DAY = 86400
+OUTCOMES = [
+    {"title": "Yes", "users": 3, "points": 200, "picked": True},
+    {"title": "No", "users": 9, "points": 400, "picked": False},
+]
 
 
 class Clock:
@@ -25,7 +29,7 @@ class Clock:
 def bet(log, event_id="e", stake=100, user_id=1, **fields):
     return log.sending(**({
         "event_id": event_id, "user_id": user_id, "channel_id": 7, "login": "chan", "channel": "Chan",
-        "title": "Who wins?", "outcome": "Yes", "stake": stake, "odds": 2.5,
+        "title": "Who wins?", "outcome": "Yes", "stake": stake, "odds": 2.5, "outcomes": OUTCOMES,
     } | fields))
 
 
@@ -131,6 +135,24 @@ def test_refused_is_hidden_but_blocks_and_a_late_result_counts(tmp_path):
     assert rec["status"] == "placed" and rec["net"] == -50
     reloaded = BetLog(path, now=Clock())
     assert reloaded.entries(1)[0]["status"] == "placed" and reloaded.entries(1)[0]["result"] == "WIN"
+
+
+def test_every_outcome_stays_in_the_file_and_off_the_dashboard(tmp_path):
+    path = tmp_path / "bets.jsonl"
+    path.write_text(sending_line("old") + "\n", encoding="utf8")  # logged before outcomes existed
+    log = BetLog(path, now=Clock())
+    assert "outcomes" not in bet(log)
+    bet(log, "gone")
+    log.withdrawn("gone")  # rewrites the whole file
+    again = BetLog(path, now=Clock())
+    lines = {r["event_id"]: r for r in map(json.loads, path.read_text(encoding="utf8").splitlines())}
+    assert lines["e"]["outcomes"] == OUTCOMES and "outcomes" not in lines["old"]
+    assert {r["event_id"] for r in again.entries(1)} == {"e", "old"}
+    assert all("outcomes" not in r for r in again.entries(1))
+    bet(again, "more")
+    again.withdrawn("more")  # loaded records keep them through a rewrite
+    lines = {r["event_id"]: r for r in map(json.loads, path.read_text(encoding="utf8").splitlines())}
+    assert lines["e"]["outcomes"] == OUTCOMES
 
 
 def test_unknown_ids_and_other_accounts(tmp_path):

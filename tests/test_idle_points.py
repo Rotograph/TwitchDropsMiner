@@ -21,12 +21,12 @@ POINTS_OPTIONS = {
     "prediction_max_points": 1000, "prediction_max_pool_percent": 0, "prediction_min_balance": 0, "prediction_min_voters": 0,
     "prediction_min_odds": 1.0, "prediction_timing": "before_close", "prediction_delay_seconds": 6,
     "prediction_timer_percent": 50, "prediction_fixed_option": 1, "claim_moments": False, "join_chat": False,
-    "idle_channel_options": {},
+    "idle_channel_options": {}, "watch_slots": 1,
 }
 
 
 def chan(cid=123, name="A"):
-    return SimpleNamespace(id=cid, name=name, login=name.lower(), online=True, banned=False)
+    return SimpleNamespace(id=cid, name=name, login=name.lower(), online=True, banned=False, broadcast_id=cid * 10)
 
 
 CLAIM_OK = {"data": {"claimCommunityPoints": {"error": None, "claim": {"id": "x"}}}}

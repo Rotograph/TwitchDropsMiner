@@ -3,7 +3,7 @@ import copy
 import os
 import time
 import unittest
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock, MagicMock, patch
 from zoneinfo import ZoneInfo
 
@@ -112,7 +112,7 @@ class TestPauseGate(unittest.TestCase):
     def test_pause_info_reports_resume_time_with_offset(self):
         twitch = make_twitch()
         twitch._paused = True
-        twitch._resume_at = datetime(2026, 10, 19, 0, 0).astimezone(timezone.utc)
+        twitch._resume_at = datetime(2026, 10, 19, 0, 0).astimezone(UTC)
         resume_at = datetime.fromisoformat(twitch.pause_info()["resume_at"])
         self.assertIsNotNone(resume_at.tzinfo)
         self.assertEqual(resume_at, twitch._resume_at)
@@ -135,7 +135,7 @@ class TestPauseGate(unittest.TestCase):
         self.assertEqual(twitch._closed_status(), _.t["gui"]["status"]["outside_hours"])
         twitch._paused = True
         self.assertEqual(twitch._closed_status(), _.t["gui"]["status"]["paused"])
-        twitch._resume_at = datetime(2026, 10, 19, 7, 5).astimezone(timezone.utc)
+        twitch._resume_at = datetime(2026, 10, 19, 7, 5).astimezone(UTC)
         self.assertEqual(
             twitch._closed_status(), _.t["gui"]["status"]["paused_until"].format(time="07:05")
         )
@@ -155,7 +155,7 @@ class TestPauseGate(unittest.TestCase):
 
     def test_duration_resume_time_tracks_remaining_elapsed_time_after_clock_step(self):
         twitch = make_twitch()
-        wall = [datetime(2026, 10, 29, 12, tzinfo=timezone.utc)]
+        wall = [datetime(2026, 10, 29, 12, tzinfo=UTC)]
         with (
             patch("src.core.client.datetime", wraps=datetime) as clock,
             patch("src.core.client.monotonic", return_value=1000.0, create=True) as elapsed,
@@ -169,7 +169,7 @@ class TestPauseGate(unittest.TestCase):
 
     def test_pause_revision_tracks_changes_not_clock_projection_reads(self):
         twitch = make_twitch()
-        clock = self.frozen_clock(datetime(2026, 10, 29, 12, tzinfo=timezone.utc))
+        clock = self.frozen_clock(datetime(2026, 10, 29, 12, tzinfo=UTC))
         try:
             twitch.set_paused(True, "1h")
             twitch.pause_info()
@@ -185,7 +185,7 @@ class TestPauseGate(unittest.TestCase):
 
     def test_new_duration_request_resets_elapsed_deadline_after_clock_correction(self):
         twitch = make_twitch()
-        clock = self.frozen_clock(datetime(2026, 10, 29, 12, tzinfo=timezone.utc))
+        clock = self.frozen_clock(datetime(2026, 10, 29, 12, tzinfo=UTC))
         try:
             twitch.set_paused(True, "10m")
             with patch("src.core.client.monotonic", return_value=1100.0):
@@ -249,7 +249,7 @@ class TestPauseSchedule(unittest.IsolatedAsyncioTestCase):
             await asyncio.Event().wait()
 
         twitch._watch_service.watch_loop = watch
-        twitch._paused, twitch._resume_at = True, datetime.now(timezone.utc)
+        twitch._paused, twitch._resume_at = True, datetime.now(UTC)
         twitch._schedule_task = asyncio.create_task(twitch._mining_schedule_loop())
         await asyncio.wait_for(entered.wait(), 1)
         expected = {"paused": False, "resume_at": None, "revision": 1, "instance_id": twitch._pause_instance_id}
@@ -268,7 +268,7 @@ class TestPauseSchedule(unittest.IsolatedAsyncioTestCase):
             twitch._state = State.EXIT
             raise TimeoutError
 
-        twitch._resume_at = datetime.now(timezone.utc) + timedelta(seconds=5)
+        twitch._resume_at = datetime.now(UTC) + timedelta(seconds=5)
         twitch._pause_deadline = time.monotonic() + 5
         with patch("src.core.client.asyncio.wait_for", fake_wait_for):
             await twitch._mining_schedule_loop()
@@ -283,7 +283,7 @@ class TestPauseSchedule(unittest.IsolatedAsyncioTestCase):
                 with self.subTest(duration=duration, wall_step=wall_step):
                     self.twitch = twitch = make_twitch()
                     twitch._watch_service.watch_loop = AsyncMock()
-                    wall = [datetime(2026, 10, 29, 12, tzinfo=timezone.utc)]
+                    wall = [datetime(2026, 10, 29, 12, tzinfo=UTC)]
 
                     async def end_tick(awaitable, timeout, paused_client=twitch):
                         awaitable.close()
@@ -343,7 +343,7 @@ class TestPauseApi(unittest.IsolatedAsyncioTestCase):
 
     async def test_endpoint_applies_and_reports_state(self):
         twitch = make_twitch()
-        clock = TestPauseGate.frozen_clock(datetime(2026, 10, 29, 12, tzinfo=timezone.utc))
+        clock = TestPauseGate.frozen_clock(datetime(2026, 10, 29, 12, tzinfo=UTC))
         try:
             with patch.object(web_app, "twitch_client", twitch):
                 result = await web_app.update_paused(web_app.PauseRequest(paused=True, duration="1h"))

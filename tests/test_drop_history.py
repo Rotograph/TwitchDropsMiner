@@ -3,13 +3,13 @@ from __future__ import annotations
 import codecs
 import json
 import os
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
-from src.drop_history import HISTORY_FILENAME, HISTORY_VERSION, DropHistory
+from src.drop_history import HISTORY_FILENAME, DropHistory
 from src.models.drop import TimedDrop
 
 
@@ -129,9 +129,9 @@ def test_get_entries_filters(tmp_path):
     assert history.get_entries() == history.get_entries(game="VALORANT")
     assert history.get_entries(game="warframe") == []
 
-    since = datetime.now(timezone.utc) - timedelta(days=1)
+    since = datetime.now(UTC) - timedelta(days=1)
     assert history.get_entries(since=since) != []
-    future = datetime.now(timezone.utc) + timedelta(days=1)
+    future = datetime.now(UTC) + timedelta(days=1)
     assert history.get_entries(since=future) == []
 
     assert len(history.get_entries(limit=1)) == 1
@@ -191,7 +191,7 @@ def test_stats_by_game_and_month(tmp_path):
     history.record(_MockBroadcasterDrop(), _MockBroadcasterCampaign())
 
     assert history.stats_by_game() == {"Valorant": 2}
-    month = datetime.now(timezone.utc).strftime("%Y-%m")
+    month = datetime.now(UTC).strftime("%Y-%m")
     assert history.stats_by_month() == {month: 2}
 
 

@@ -46,6 +46,7 @@ from src.services.health_monitor import HealthMonitor
 from src.services.idle_watch import KEEP_EVENTS_STATES, IdleWatchService
 from src.services.inventory_service import REWARD_ERRORS, InventoryService
 from src.services.maintenance import MaintenanceService
+from src.services.manual_channels import ManualChannels
 from src.services.message_handlers import MessageHandlerService
 from src.services.release_service import ReleaseService
 from src.services.stream_selector import StreamSelector
@@ -127,6 +128,8 @@ class Twitch:
         # Manual mode tracking
         self._manual_target_channel: Channel | None = None
         self._manual_target_game: Game | None = None
+        self._manual_excluded_game: Game | None = None
+        self.manual_channels = ManualChannels(self)
         # Websocket
         self.websocket = WebsocketPool(self)
         # Maintenance task
@@ -142,6 +145,7 @@ class Twitch:
         self._watch_service: WatchService = WatchService(self)
         self.idle_watch: IdleWatchService = IdleWatchService(
             self, DATA_DIR / "idle_visits.json", DATA_DIR / "points_history.json", DATA_DIR / "bets.jsonl",
+            DATA_DIR / "predictions.jsonl",
         )
         self._idle_watch_allowed: bool = False
         # The inventory reload began in IDLE with nothing to mine; a failed one then returns to it.
@@ -310,13 +314,11 @@ class Twitch:
         await self.session_controller.stop()
         await self._campaign_alerts.stop()
         self.stop_watching()
-        if self._watching_task is not None:
-            self._watching_task.cancel()
-            self._watching_task = None
+        await self._stop_mining_schedule()
+        await self._stop_watch_loop()
         if self._mnt_task is not None:
             self._mnt_task.cancel()
             self._mnt_task = None
-        await self._stop_mining_schedule()
         # stop websocket and close HTTP session
         await self.websocket.stop(clear_topics=True)
         await self._stop_channel_tasks()
@@ -501,7 +503,15 @@ class Twitch:
         if paused == self._paused and resume_at == self._resume_at and deadline == self._pause_deadline:
             return
         self._paused, self._resume_at, self._pause_deadline = paused, resume_at, deadline
+        if paused and self._manual_excluded_game is not None:
+            # A second dashboard can resume before the schedule task runs.
+            self.exit_manual_mode("Mining paused")
+        elif paused:
+            self.manual_channels.invalidate()
         self._pause_revision += 1
+        if paused:
+            # Resume can arrive before the schedule task ever observes the pause.
+            self.idle_watch.withdraw()
         if not paused:
             self.print(_.t["status"]["mining_resumed"])
         elif resume_at is None:
@@ -544,6 +554,13 @@ class Twitch:
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
 
+    async def _stop_watch_loop(self) -> None:
+        """Drain the watch loop before a restart or HTTP teardown."""
+        task, self._watching_task = self._watching_task, None
+        if task is not None:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+
     async def _mining_schedule_loop(self) -> None:
         """Enforce both boundaries, and recompute immediately after policy edits."""
         was_open = self.is_mining_time()
@@ -555,12 +572,11 @@ class Twitch:
             is_open = self.is_mining_time()
             if not is_open:
                 # Clear selection before cancelling so stale playlist batches stop too.
+                if self._manual_excluded_game is not None:
+                    self.clear_manual_mode("Mining paused or outside mining hours")
                 self.stop_watching()
                 self.gui.progress.stop_timer()
-                task, self._watching_task = self._watching_task, None
-                if task is not None:
-                    task.cancel()
-                    await asyncio.gather(task, return_exceptions=True)
+                await self._stop_watch_loop()
                 self.gui.status.update(self._closed_status())
                 if was_open:
                     self.change_state(State.IDLE)
@@ -619,6 +635,45 @@ class Twitch:
         if topics_to_remove:
             self.websocket.remove_topics(topics_to_remove)
 
+    @staticmethod
+    def _merge_live_channels(channels: set[Channel], found: abc.Iterable[Channel]) -> None:
+        """Keep existing ACL objects and carry verified flags only across the same broadcast and game."""
+        kept = {channel: channel for channel in channels}
+        for channel in found:
+            old = kept.get(channel)
+            if (
+                old is not None and old._stream is not None and channel.drops_enabled
+                and old._stream == channel._stream and channel.game is not None and old.game == channel.game
+            ):
+                old._stream.drops_enabled = True
+            channels.add(channel)
+
+    def _limit_tracked_channels(
+        self, ordered: list[Channel], named: set[Channel], watching: Channel | None, room: int,
+    ) -> list[Channel]:
+        """Keep the current stream and best eligible choice before reserving named channels."""
+        if len(ordered) <= room:
+            return ordered
+        best = next((ch for ch in ordered if self.can_keep_watching(ch)), None)
+        if self.is_manual_mode():
+            best = next((
+                ch for ch in ordered if ch == self._manual_target_channel and self.can_keep_watching(ch)
+            ), best)
+            if best is None:  # CHANNEL_SWITCH will leave manual mode.
+                best = next((ch for ch in ordered if self.can_watch(ch)), None)
+
+        def retention_rank(channel: Channel) -> int:
+            if channel == watching and self.can_keep_watching(channel):
+                return 0
+            if channel == best:
+                return 1
+            return 2 if channel in named else 3
+
+        removed = set(sorted(ordered, key=retention_rank)[room:])
+        self._remove_channel_topics(removed)
+        # Subscription priority must not change the selection or dashboard order.
+        return [channel for channel in ordered if channel not in removed]
+
     async def run(self) -> None:
         """Main entry point for the miner - handles exit requests."""
         self.diagnostics.start_logs()
@@ -650,6 +705,7 @@ class Twitch:
             await asyncio.gather(release_task, health_task, return_exceptions=True)
             await self._campaign_alerts.stop()
             await self._stop_mining_schedule()
+            await self._stop_watch_loop()
             self._channel_service.clear_bans()
             self.diagnostics.stop_logs()
             await self.login_browser.stop()
@@ -672,8 +728,8 @@ class Twitch:
         self.gui.points.refresh_bets()
         await self.websocket.start()
         # NOTE: watch task is explicitly restarted on each new run
-        if self._watching_task is not None:
-            self._watching_task.cancel()
+        await self._stop_mining_schedule()
+        await self._stop_watch_loop()
         self._watching_task = (
             asyncio.create_task(self._watch_service.watch_loop()) if self.is_mining_time() else None
         )
@@ -694,8 +750,6 @@ class Twitch:
                 ),
             ]
         )
-        # Replace and drain the previous account/run's schedule before starting.
-        await self._stop_mining_schedule()
         self._schedule_task = asyncio.create_task(self._mining_schedule_loop())
         full_cleanup: bool = False
         channels: Final[OrderedDict[int, Channel]] = self.channels
@@ -765,8 +819,8 @@ class Twitch:
                 for campaign in self.inventory:
                     if not campaign.upcoming:
                         for drop in campaign.drops:
-                            if drop.can_auto_claim:
-                                await drop.retry_claim()
+                            if drop.can_auto_claim and await drop.retry_claim():
+                                refresh_policy_ui = True
                 # figure out which games we want based on selected priorities
                 self.wanted_games.clear()
                 games_to_watch: list[str] = self.settings.games_to_watch
@@ -805,6 +859,17 @@ class Twitch:
                         ),
                     )
 
+                self.manual_channels.refresh()
+                # A click while idle or within the same game normally protects just
+                # the channel. Keep that explicit choice if its game is later excluded.
+                picked = self.watching_channel.get_with_default(None)
+                if (
+                    not self.is_manual_mode() and picked is not None and picked.game is not None
+                    and picked.id == self._channel_service.picked_channel_id
+                    and picked.game.id in self.manual_channels.games
+                ):
+                    self.enter_manual_mode(picked)
+
                 # Handle manual mode: check if manual game still has drops
                 if self.is_manual_mode():
                     manual_has_drops = any(
@@ -815,12 +880,20 @@ class Twitch:
                     if not manual_has_drops:
                         self.exit_manual_mode("All drops completed for manual game")
                     elif self._manual_target_game in self.wanted_games:
+                        self._manual_excluded_game = None
                         # Move manual game to front of wanted_games for priority
                         self.wanted_games.remove(self._manual_target_game)
                         self.wanted_games.insert(0, self._manual_target_game)
                         logger.info(
                             f"Manual mode: prioritizing game {self._manual_target_game.name}"
                         )
+                    elif self._manual_target_game and self._manual_target_game.id in self.manual_channels.games:
+                        self._manual_excluded_game = self._manual_target_game
+                    elif self._manual_excluded_game is not None or (
+                        self._manual_target_game and self.manual_channels.excludes(self._manual_target_game)
+                    ):
+                        self.clear_manual_mode("Manual game is no longer eligible")
+                        self.stop_watching()
 
                 if refresh_policy_ui:
                     self.gui.inv.refresh_campaigns(self.inventory)
@@ -855,7 +928,7 @@ class Twitch:
                         del channels[channel.id]
                         # Don't remove from GUI - batch_update in CHANNELS_FETCH will handle it atomically
                     del to_remove_channels
-                if self.wanted_games:
+                if self.wanted_games or self._manual_excluded_game is not None:
                     self.change_state(State.CHANNELS_FETCH)
                 else:
                     # with no games available, we switch to IDLE after cleanup;
@@ -904,20 +977,10 @@ class Twitch:
                     logger.warning("Campaign channel status is temporarily unavailable")
                 # finally, add them as new channels
                 new_channels.update(acl_channels)
-                for game, found in await self._discover_drops_channels(no_acl):
+                for _game, found in await self._discover_drops_channels(no_acl):
                     # for every campaign without an ACL, for it's game,
-                    # add a list of live channels with drops enabled.
-                    # A channel kept from a fetch without the drops filter has the same
-                    # broadcast: record that drops are enabled, keeping the old object.
-                    kept = {channel: channel for channel in new_channels}
-                    for channel in found:
-                        old = kept.get(channel)
-                        if (
-                            old is not None and old._stream is not None
-                            and old._stream == channel._stream and old._stream.game == game
-                        ):
-                            old._stream.drops_enabled = True
-                    new_channels.update(found)
+                    # add a list of live channels with drops enabled
+                    self._merge_live_channels(new_channels, found)
                 for game in flagless:
                     # Sitewide reward campaigns progress on any live channel in the category. Added
                     # after the lookup above, so a drops-enabled Channel is kept (set.update
@@ -928,6 +991,11 @@ class Twitch:
                 if (watched := self.watching_channel.get_with_default(None)) is not None:
                     known_ids.add(watched.id)
                 new_channels.update(await self._channel_service.get_followed_live_channels(known_ids))
+                new_channels.update(await self._channel_service.get_preferred_live_channels(new_channels))
+                if self._manual_excluded_game is not None and self._manual_target_channel is not None:
+                    # The one picked stream participates in normal ban checks, the
+                    # tracking limit and websocket updates. No sibling is discovered.
+                    self._merge_live_channels(new_channels, [self._manual_target_channel])
                 await self._channel_service.refresh_watched_channel(new_channels)
                 # Filter account-specific bans before priority sorting and the tracking cap.
                 retained_channels = [channel for channel in (
@@ -942,24 +1010,14 @@ class Twitch:
                 self._remove_channel_topics(set(banned_channels))
                 for channel in banned_channels:
                     channel.remove()
+                await self._channel_service.load_stream_tags(unbanned_channels)
                 ordered_channels = self._channel_service.order_for_selection(unbanned_channels)
                 watching_channel = self.watching_channel.get_with_default(None)
                 # with two watch slots, room stays for the listed channels and their event topics
-                room = min(MAX_CHANNELS, self.idle_watch.drop_channel_room())
-                to_remove_channels = ordered_channels[room:]
-                del ordered_channels[room:]
-                if watching_channel is not None and ordered_channels:
-                    # Keep the currently watched stream subscribed even when it
-                    # falls below the cap. Do not promote it in the selection order.
-                    for index, candidate in enumerate(to_remove_channels):
-                        if candidate.id == watching_channel.id and self.can_keep_watching(candidate):
-                            ordered_channels[-1], to_remove_channels[index] = candidate, ordered_channels[-1]
-                            break
-                if to_remove_channels:
-                    # tracked channels and gui were cleared earlier, so no need to do it here
-                    # just make sure to unsubscribe from their topics
-                    self._remove_channel_topics(to_remove_channels)
-                    del to_remove_channels
+                ordered_channels = self._limit_tracked_channels(
+                    ordered_channels, reward_channels, watching_channel,
+                    min(MAX_CHANNELS, self.idle_watch.drop_channel_room()),
+                )
                 # set our new channel list and update GUI in one batch
                 for channel in ordered_channels:
                     channels[channel.id] = channel
@@ -1011,8 +1069,11 @@ class Twitch:
 
                 # Handle user selection
                 if selected_channel is not None and self.can_watch(selected_channel):
-                    # An explicit categoryless event pick must not keep the old game's lock.
-                    if selected_channel.game is None:
+                    if self._manual_excluded_game is not None and selected_channel == self._manual_target_channel:
+                        # Re-clicking the card also keeps a cross-category campaign's game.
+                        self._manual_target_channel = selected_channel
+                    elif selected_channel.game is None:
+                        # A different categoryless event pick must not keep the old game's lock.
                         self.clear_manual_mode("Selected channel has no category")
                     elif self.is_manual_mode() or (watching_channel and selected_channel.game != watching_channel.game):
                         self.enter_manual_mode(selected_channel)
@@ -1084,16 +1145,20 @@ class Twitch:
             status_text = _.t["status"]["watching"].format(channel=channel.name)
         self.gui.status.update(status_text)
 
-    def can_watch(self, channel: Channel) -> bool:
+    def can_watch(self, channel: Channel, *, drop: TimedDrop | None = None) -> bool:
         """Delegate to WatchService."""
-        return self.is_mining_time() and self._watch_service.can_watch(channel)
+        return self.is_mining_time() and self._watch_service.can_watch(channel, drop=drop)
 
     def can_keep_watching(self, channel: Channel) -> bool:
         """Automatic retention must honor the selected game, unlike an explicit pick."""
+        if self._manual_excluded_game is not None:
+            return channel == self._manual_target_channel and self.can_watch(channel)
         return (not self.is_manual_mode() or channel.game == self._manual_target_game) and self.can_watch(channel)
 
     def should_switch(self, channel: Channel) -> bool:
         """Keep live updates within manual targeting before automatic ranking."""
+        if self._manual_excluded_game is not None:
+            return False
         if self.is_manual_mode():
             if channel.game != self._manual_target_game:
                 return False
@@ -1137,20 +1202,23 @@ class Twitch:
         """Check if manual mode is currently active."""
         return self._manual_target_channel is not None and self._manual_target_game is not None
 
-    def enter_manual_mode(self, channel: Channel) -> None:
+    def enter_manual_mode(self, channel: Channel, *, excluded_game: Game | None = None) -> None:
         """
         Enter manual mode for the given channel's game.
 
         Args:
             channel: The channel that was manually selected by the user
+            excluded_game: The campaign selected for a one-off exclusion override
         """
-        if channel.game is None:
+        game = excluded_game or channel.game
+        if game is None:
             logger.warning(f"Cannot enter manual mode: channel {channel.name} has no game")
             return
 
         self._manual_target_channel = channel
-        self._manual_target_game = channel.game
-        logger.info(f"Entered manual mode for game: {channel.game.name}, channel: {channel.name}")
+        self._manual_target_game = game
+        self._manual_excluded_game = excluded_game
+        logger.info(f"Entered manual mode for game: {game.name}, channel: {channel.name}")
 
         # Broadcast manual mode change to GUI
         self.gui.broadcast_manual_mode_change(self.get_manual_mode_info())
@@ -1160,6 +1228,7 @@ class Twitch:
 
         Returns whether manual mode or a protected channel pick was active.
         """
+        self.manual_channels.invalidate()
         picked = self._channel_service.picked_channel_id is not None
         self._channel_service.picked_channel_id = None
         if self._manual_target_channel is None and self._manual_target_game is None:
@@ -1172,6 +1241,7 @@ class Twitch:
 
         self._manual_target_channel = None
         self._manual_target_game = None
+        self._manual_excluded_game = None
         self.gui.broadcast_manual_mode_change(self.get_manual_mode_info())
         return True
 
@@ -1182,8 +1252,12 @@ class Twitch:
         Args:
             reason: Optional reason for exiting manual mode (for logging)
         """
+        excluded = self._manual_excluded_game is not None
         if not self.clear_manual_mode(reason):
             return
+        if excluded:
+            self.stop_watching()
+            self.request_games_update()
 
         # Trigger channel switch to select new channel automatically
         self.change_state(State.CHANNEL_SWITCH)
@@ -1195,15 +1269,19 @@ class Twitch:
         Returns:
             Dictionary with manual mode status including active state and game name
         """
+        info: dict[str, Any] = {"active": self.is_manual_mode()}
+        if self.manual_channels.games:
+            info["excluded_games"] = [
+                {"id": game.id, "name": game.name} for game in self.manual_channels.games.values()
+            ]
         if self.is_manual_mode():
-            return {
-                "active": True,
+            info.update({
                 "game_name": self._manual_target_game.name if self._manual_target_game else "",
                 "channel_name": self._manual_target_channel.name
                 if self._manual_target_channel
                 else "",
-            }
-        return {"active": False}
+            })
+        return info
 
     def on_channel_update(
         self, channel: Channel, stream_before: Stream | None, stream_after: Stream | None

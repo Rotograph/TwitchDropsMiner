@@ -146,7 +146,10 @@
             "show_preview": "Pokaż miniaturę",
             "hide_preview": "Ukryj miniaturę",
             "preview_off": "Miniatura jest wyłączona",
-            "preview_help": "Ładuje miniatury Twitch i zużywa dodatkową przepustowość. Wyłączony przy każdym wczytaniu strony."
+            "preview_help": "Ładuje miniatury Twitch i zużywa dodatkową przepustowość. Wyłączony przy każdym wczytaniu strony.",
+            "manual_excluded": "Obejrzyj wykluczoną grę jeden raz",
+            "manual_watch": "Oglądaj",
+            "manual_unavailable": "Kanał jest niedostępny. Sprawdź harmonogram i stan wstrzymania, a następnie spróbuj ponownie."
         },
         "inventory": {
             "status": {
@@ -166,6 +169,10 @@
             "skipped_drops": "{count} pominiętych",
             "ignored_keyword_reason": "Zignorowano z powodu słowa kluczowego: {keyword}",
             "ignored_precondition_reason": "Zignorowano, ponieważ zależy od {drop}",
+            "ignored_campaign_reason": "Zignorowano, ponieważ ignorujesz tę kampanię",
+            "ignore_campaign": "Ignoruj kampanię",
+            "unignore_campaign": "Wydobywaj tę kampanię",
+            "ignore_campaign_error": "Nie udało się zaktualizować ignorowanej kampanii. Spróbuj ponownie.",
             "skipped_branch_reason": "Pominięto, ponieważ od tego dropu nie zależy żadna możliwa do zdobycia nagroda.",
             "reward_grants": "Liczba zdobyć: {count}",
             "filters": {
@@ -191,7 +198,9 @@
             "add_game_error": "Nie można zapisać listy wydobywania. Spróbuj ponownie.",
             "link_account": "Połącz konto",
             "card_view": "Widok kart",
-            "list_view": "Widok listy"
+            "list_view": "Widok listy",
+            "group_by_game": "Grupuj według gry",
+            "group_campaigns": "Kampanie: {count}"
         },
         "settings": {
             "general": {
@@ -205,9 +214,9 @@
             "reload": "Przeładuj",
             "games_to_watch": "Lista wydobywania",
             "games_help": "Wybierz gry do oglądania. Kolejność ma znaczenie - przeciągnij, aby zmienić priorytet (góra = najwyższy priorytet).",
-            "priority_list_only": "Tylko lista priorytetów (wydobywaj tylko wybrane gry)",
+            "priority_list_only": "Tylko lista priorytetów",
             "excluded_games": "Wykluczone gry",
-            "excluded_games_help": "Wpisz jedną pełną nazwę gry w każdym wierszu. Gdy opcja „Tylko lista priorytetów” jest wyłączona, te gry nie są wydobywane automatycznie. Gry z listy wydobywania są nadal wydobywane.",
+            "excluded_games_help": "Wpisz jedną pełną nazwę gry w każdym wierszu. Te gry są automatycznie pomijane, chyba że są na liście wydobywania.",
             "priority_list_only_save_error": "Nie udało się zapisać opcji priorytetu gier. Spróbuj ponownie.",
             "search_games": "Szukaj gier...",
             "select_linked": "Zaznacz połączone",
@@ -269,6 +278,11 @@
             "allow_unlinked_campaigns": "Zezwalaj na zbieranie dropów z kampanii oznaczonych jako niepołączone",
             "allow_unlinked_campaigns_warning": "Ostrzeżenie: pomija to tylko sprawdzanie połączenia konta przez TDM. Nie łączy kont ani nie gwarantuje postępu na Twitchu, odbioru dropów lub nagród w grze. TDM może wyświetlać szacowane minuty. Sprawdź ekwipunek Drops na Twitchu i połącz właściwe konto gry, aby otrzymać nagrody.",
             "allow_unlinked_campaigns_save_error": "Nie udało się zapisać opcji zbierania dropów bez połączenia konta. Spróbuj ponownie.",
+            "preferred_channels": "Preferowane kanały",
+            "preferred_channels_help": "Wpisz do 20 loginów Twitcha, po jednym w wierszu. Przy tym samym priorytecie i tych samych dropach wybierany jest pierwszy dostępny kanał.",
+            "preferred_channels_invalid": "Podaj maksymalnie 20 loginów Twitcha, każdy do 25 znaków. Używaj tylko liter A–Z, cyfr i podkreśleń.",
+            "preferred_stream_tags": "Preferowane języki lub tagi",
+            "preferred_stream_tags_help": "Wpisz jeden kod języka lub tag w wierszu, np. pl, Polski lub MMORPG. Najpierw liczy się kolejność kanałów, potem dowolne dopasowanie.",
             "prefer_followed_channels": "Preferuj obserwowane kanały",
             "prefer_followed_channels_help": "Przy tym samym priorytecie i tych samych dropach pierwszeństwo mają kanały na żywo obserwowane na Twitchu.",
             "prefer_followed_channels_save_error": "Nie udało się zapisać opcji obserwowanych kanałów. Spróbuj ponownie.",
@@ -336,6 +350,9 @@
                 "test_connection": "Testuj połączenie"
             },
             "reward_priority_title": "Typy nagród",
+            "cross_game_rewards_title": "Nagrody spoza listy wydobywania",
+            "cross_game_rewards_help": "Gdy opcja „Tylko lista priorytetów” jest włączona, te aktywne typy nagród są wydobywane po grach z listy. Wykluczenia i wymagania dotyczące połączenia kont nadal obowiązują.",
+            "cross_game_rewards_error": "Nie udało się zapisać nagród spoza listy. Spróbuj ponownie.",
             "reward_priority_enable": "Preferuj typy nagród w tej kolejności",
             "reward_priority_rank": "Pozycja: {type}",
             "reward_priority_not_mined": "Nie wydobywane",
@@ -493,6 +510,8 @@
             "col_live": "Status",
             "col_balance": "Saldo",
             "col_last_gain": "Ostatni zysk",
+            "col_watched": "Czas oglądania",
+            "watching_for": "Ogląda od {time}",
             "live": "Na żywo",
             "offline": "Offline",
             "no_channels": "Na liście nie ma kanałów. Dodaj kanały w sekcji Ustawienia > Punkty.",
@@ -519,7 +538,7 @@
             "watch_slots": "Kanały oglądane jednocześnie",
             "watch_slots_one": "Jeden: dropy albo pasywne oglądanie",
             "watch_slots_two": "Dwa: pasywne oglądanie obok dropów",
-            "watch_slots_help": "Przy dwóch pasywne oglądanie działa też podczas kopania dropa: ogląda jeden kanał z listy obok kanału dropa. Drugie miejsce używa tylko kanałów z listy, których dropy nie mogą użyć i których stream nie wyświetla żadnej kampanii dla gry, którą TDM kopie i w której zostały jeszcze dropy do zdobycia, więc kopanie dropów zachowuje swój kanał. To podwaja ruch wideo. Jeszcze nie testowane na żywo.",
+            "watch_slots_help": "Przy dwóch pasywne oglądanie działa też podczas kopania dropa: ogląda jeden kanał z listy obok kanału dropa. Drugie miejsce używa tylko kanałów z listy, których dropy nie mogą użyć i których stream nie wyświetla żadnej kampanii dla gry, którą TDM kopie i w której zostały jeszcze dropy do zdobycia, więc kopanie dropów zachowuje swój kanał. Gdy nie ma czego kopać, ogląda dwa kanały z listy jednocześnie. To podwaja ruch wideo. Jeszcze nie testowane na żywo.",
             "side_watching": "Oglądany (drugie miejsce)",
             "side_idle_status": "Aktywne, ale drugie miejsce nic nie ogląda: {reasons}",
             "side_reason_count": "{reason}: {count}",
@@ -720,7 +739,8 @@
             "side_stopped": "Drugie miejsce przestało oglądać {channel} ({reason})",
             "side_idle": "Drugie miejsce nic nie ogląda: kanały z listy: {count} ({reasons})",
             "side_idle_none_live": "Drugie miejsce nic nie ogląda: żaden kanał z listy nie nadaje na żywo",
-            "side_again": "Drugie miejsce znowu ogląda {channel}"
+            "side_again": "Drugie miejsce znowu ogląda {channel}",
+            "watch_unpaid": "Brak punktów za oglądanie od Twitcha na {channel} przez {minutes} minut oglądania"
         }
     }
 }

@@ -20,7 +20,7 @@ CSS = (ROOT / "web" / "static" / "styles.css").read_text(encoding="utf-8")
 ENGLISH = json.loads((ROOT / "lang" / "English.json").read_text(encoding="utf-8"))["gui"]
 POINTS_SETTINGS_JS = re.search(r"const POINTS_SETTINGS = \{.*?\n\};", APP_JS, re.S).group(0)
 LOG_MAX_AGE_JS = re.search(r"const LOG_MAX_AGE_MS = [^;]*;", APP_JS).group(0)
-FUNCTIONS = ["makeElement", "appendLogLine", "pruneLogLines","updatePointsState", "formatHistoryTime", "formatPointsGain", "renderPoints",
+FUNCTIONS = ["makeElement", "appendLogLine", "pruneLogLines","updatePointsState", "uiLocale", "formatShortDate", "formatHistoryTime", "formatPointsGain", "formatWatchTime", "renderPoints",
              "translatePoints", "togglePointsPause", "renderPointsSettings", "showApplicablePointsFields",
              "savePointsSetting"]
 needs_node = pytest.mark.skipif(NODE is None, reason="Node.js is required for frontend tests")
@@ -171,7 +171,7 @@ const gain = tableRows()[0].children[3].children;
 assert.deepEqual(gain.slice(0, 2).map(span => span.textContent), ['+450', 'Watch streak']);
 assert.ok(gain[0].classes.has('points-gain-up'), 'a positive gain gets the success colour');
 assert.ok(gain[2].classes.has('points-gain-time') && gain[2].textContent !== '', 'time after the reason');
-assert.deepEqual(cells(tableRows()[1]), ['QuietOne', 'Offline', '-', '-']);
+assert.deepEqual(cells(tableRows()[1]), ['QuietOne', 'Offline', '-', '-', '-']);
 assert.ok(tableRows()[1].children[1].classes.has('points-offline'));
 const odd = tableRows()[2];
 assert.equal(odd.children[0].textContent, '<b>x</b>');
@@ -666,7 +666,7 @@ def test_channel_table_markup_has_explicit_table_roles():
     table = HTML[HTML.index('<table id="points-table"'):HTML.index('</table>', HTML.index('<table id="points-table"'))]
     assert 'role="table"' in table.split(">", 1)[0]
     assert re.search(r'<thead role="rowgroup">\s*<tr role="row">', table)
-    assert table.count('role="columnheader"') == table.count("<th ") == 4
+    assert table.count('role="columnheader"') == table.count("<th ") == 5
     assert '<tbody id="points-tbody" role="rowgroup">' in table
     # the stacked layout is the one that changes display; it must stay on this table only
     assert ".points-channel-table tr { display: grid;" in CSS
@@ -680,7 +680,7 @@ updatePointsState({paused: false, active: true, channels: [
     {login: 'two', name: 'Two', live: false, balance: null, last_gain: null}]});
 for (const row of tableRows()) {
     assert.equal(row.attrs.role, 'row');
-    assert.equal(row.children.length, 4);
+    assert.equal(row.children.length, 5);
     assert.ok(row.children.every(cell => cell.tag === 'td' && cell.attrs.role === 'cell'));
 }
 """)
@@ -707,3 +707,46 @@ assert.ok(two.children[3].classes.has('points-gain-none') && two.children[3].att
 """)
     stacked = CSS[CSS.index("@media (max-width: 600px)"):]
     assert ".points-channel-table .points-gain-none { display: none; }" in stacked[:stacked.index("\n}\n")]
+
+
+@needs_node
+def test_watch_time_shows_hours_and_minutes_and_the_current_watch():
+    run_points(r"""
+state.translations.gui.points = {watching_for: 'Kijkt al {time}', col_watched: 'Kijktijd'};
+const unit = (value, name) => value.toLocaleString(undefined, {style: 'unit', unit: name, unitDisplay: 'short'});
+const row = {name: 'x', live: true, balance: 1, last_gain: null};
+updatePointsState({paused: false, active: true, channels: [
+    {...row, login: 'now', watched: 754, watching_for: 25},
+    {...row, login: 'short', watched: 0, watching_for: null},
+    {...row, login: 'never', watched: null, watching_for: null}]});
+const [now, short, never] = tableRows().map(r => r.children[4]);
+assert.equal(now.children[0].textContent, unit(12, 'hour') + ' ' + unit(34, 'minute'));
+assert.equal(now.children[1].textContent, 'Kijkt al ' + unit(25, 'minute'));
+assert.equal(now.attrs['data-label'], 'Kijktijd');
+assert.equal(short.children[0].textContent, unit(0, 'minute'));
+assert.equal(short.children.length, 1);
+assert.equal(never.children[0].textContent, '-');
+assert.ok(never.classes.has('points-watched-none') && !short.classes.has('points-watched-none'));
+""")
+
+
+@needs_node
+def test_units_and_month_names_follow_the_dashboard_language_and_not_the_browser():
+    languages = {path.stem: json.loads(path.read_text(encoding="utf-8"))["language_name"]
+                 for path in (ROOT / "lang").glob("*.json")}
+    run_points("const languages = " + json.dumps(list(languages.values())) + r""";
+const browser = languages => Object.defineProperty(globalThis, 'navigator', {value: {languages}, configurable: true});
+browser(['nl-NL', 'nl', 'en-GB', 'en']);
+state.translations.language_name = 'English';
+assert.match(formatWatchTime(214), /^3 hrs? 34 mins?$/);
+assert.equal(uiLocale(), 'en-GB', "the browser's own English");
+assert.ok(formatHistoryTime(Date.UTC(2026, 4, 15, 12) / 1000).includes('May'));
+browser(['nl-NL']);
+assert.equal(uiLocale(), 'en');
+state.translations.language_name = 'Nederlandse';
+assert.ok(formatWatchTime(214).includes('uur'));
+for (const name of languages) {
+    state.translations.language_name = name;
+    assert.ok(Intl.NumberFormat.supportedLocalesOf(uiLocale()).length, name);
+}
+""")

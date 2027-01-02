@@ -1,7 +1,7 @@
 """Optional reward ordering preserves eligibility, selected tiers and saved game order."""
 
 import copy
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -46,7 +46,7 @@ def test_default_disabled_and_persisted_round_trip():
 
 def test_reward_type_precedes_game_order_and_deadline_breaks_ties():
     value = settings('Items', 'Later badge', 'Soon badge', priority_list_only=True)
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     campaigns = [
         _campaign('items', 'Items', game_id=1, settings=value, drops=[_drop('item')]),
         _campaign('later', 'Later badge', game_id=2, settings=value,
@@ -73,7 +73,7 @@ def test_high_priority_reward_cannot_bypass_eligibility(boundary):
         value.mining_benefits['BADGE'] = False
     options = {'benefit_type': 'BADGE'}
     if boundary == 'expired':
-        options['ends_at'] = (datetime.now(timezone.utc) - timedelta(minutes=1)).isoformat()
+        options['ends_at'] = (datetime.now(UTC) - timedelta(minutes=1)).isoformat()
     campaigns = [_campaign('item', 'Item', settings=value),
                  _campaign('badge', 'Badge', game_id=2, settings=value, linked=boundary != 'unlinked',
                            drops=[_drop('badge', **options)])]

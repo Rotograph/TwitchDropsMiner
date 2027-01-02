@@ -26,6 +26,7 @@ from src.config.constants import (
     URLType,
 )
 from src.config.operations import CHANNEL_BAN_QUERY, GQL_OPERATIONS
+from src.config.settings import ChannelLoginSettings
 from src.exceptions import ExitRequest, MinerException
 from src.models.game import Game
 from src.utils.json_utils import isonow, json_minify
@@ -60,6 +61,11 @@ class Stream:
         self.drops_enabled: bool = True
         self.game: Game | None = Game(game) if game else None
         self.title: str = title
+        self._language: str | None = None
+        self._freeform_tags: frozenset[str] | None = None
+        self._language_reported = False
+        # None means no usable list was reported. False means only some entries were valid.
+        self._reported_tags_complete: bool | None = None
         self._stream_url: URLType | None = None
 
     @property
@@ -88,6 +94,79 @@ class Stream:
         ]
         return {"data": (b64encode(json_minify(payload).encode("utf8"))).decode("utf8")}
 
+    @property
+    def tags(self) -> frozenset[str]:
+        names = self._freeform_tags or frozenset()
+        return names | {self._language} if self._language else names
+
+    @property
+    def tags_complete(self) -> bool:
+        return self._language_reported and self._reported_tags_complete is True
+
+    def read_tags(self, data: JsonType) -> None:
+        """A missing field is unknown. An explicit empty list clears the old tags."""
+        language = data.get("language")
+        if isinstance(language, str) and language.strip():
+            self._language = language.strip().casefold()
+            self._language_reported = True
+        tags = data.get("freeformTags")
+        if isinstance(tags, list):
+            names = [
+                tag["name"].strip().casefold() for tag in tags
+                if isinstance(tag, dict) and isinstance(tag.get("name"), str) and tag["name"].strip()
+            ]
+            if names or not tags:
+                self._freeform_tags = frozenset(names)
+                self._reported_tags_complete = len(names) == len(tags)
+            else:
+                self._reported_tags_complete = None
+
+    def inherit_tags(self, prior: Stream | None) -> None:
+        """Fill missing fields for this broadcast only. A directory result can replace a cached value."""
+        if prior is None or self != prior or self.game != prior.game:
+            return
+        if not self._language_reported and prior._language is not None:
+            self._language = prior._language
+        if self._reported_tags_complete is None and prior._freeform_tags is not None:
+            self._freeform_tags = prior._freeform_tags
+
+    @staticmethod
+    def valid_id(value: object) -> bool:
+        return (type(value) is int and value > 0) or (
+            isinstance(value, str) and re.fullmatch(r"[1-9][0-9]{0,19}", value) is not None
+        )
+
+    @classmethod
+    def valid_optional_stream(cls, stream_id: object, viewers: object, title: object, game: object) -> bool:
+        """Validate optional results before they reach normal channel sorting."""
+        if not cls.valid_id(stream_id) or type(viewers) is not int or viewers < 0 or not isinstance(title, str):
+            return False
+        if game is None:
+            return True
+        if isinstance(game, Game):
+            game_id, name = game.id, game.name
+        elif isinstance(game, dict):
+            game_id, name = game.get("id"), game.get("displayName") or game.get("name")
+        else:
+            return False
+        return cls.valid_id(game_id) and isinstance(name, str) and bool(name.strip())
+
+    @classmethod
+    def valid_optional_user(cls, user: JsonType) -> bool:
+        """Validate off-directory stream rows before sorting or replacing a healthy stream."""
+        if not isinstance(user, dict) or not cls.valid_id(user.get("id")) or "stream" not in user:
+            return False
+        stream = user["stream"]
+        if stream is None:
+            return True
+        settings = user.get("broadcastSettings")
+        return (
+            isinstance(stream, dict) and isinstance(settings, dict) and "game" in settings
+            and cls.valid_optional_stream(
+                stream.get("id"), stream.get("viewersCount"), settings.get("title"), settings["game"],
+            )
+        )
+
     @classmethod
     def from_get_stream(cls, channel: Channel, channel_data: JsonType) -> Stream:
         stream = channel_data["stream"]
@@ -99,6 +178,8 @@ class Stream:
             viewers=stream["viewersCount"],
             title=settings["title"],
         )
+        result.read_tags(stream)
+        result.inherit_tags(channel._stream)
         # A channel whose flag is verified has none until Twitch confirms it.
         result.drops_enabled = not channel._verify_drops
         if channel._stream is not None and result == channel._stream:
@@ -116,6 +197,7 @@ class Stream:
             viewers=channel_data["viewersCount"],
             title=channel_data["title"],
         )
+        self.read_tags(channel_data)
         self.drops_enabled = drops_enabled
         return self
 
@@ -131,6 +213,8 @@ class Stream:
         playback_token_response: JsonType = await self.channel._twitch.gql_request(
             GQL_OPERATIONS["PlaybackAccessToken"].with_variables({"login": self.channel._login})
         )
+        if not isinstance(playback_token_response, dict) or playback_token_response.get("errors"):
+            return None
         data = playback_token_response.get("data")
         token_data = data.get("streamPlaybackAccessToken") if isinstance(data, dict) else None
         if not isinstance(token_data, dict) or not all(
@@ -334,6 +418,16 @@ class Channel:
                 except (ValueError, OverflowError):
                     pass
 
+    def valid_live_candidate(self) -> bool:
+        """Check a normalized channel from an optional directory or allowlist lookup."""
+        stream = self._stream
+        return (
+            stream is not None and type(self.id) is int and 0 < self.id < 2**53
+            and ChannelLoginSettings.valid_login(self.login)
+            and isinstance(self.name, str) and bool(self.name.strip())
+            and Stream.valid_optional_stream(stream.broadcast_id, stream.viewers, stream.title, stream.game)
+        )
+
     @property
     def login(self) -> str:
         """Canonical Twitch login for links and thumbnail URLs."""
@@ -459,7 +553,16 @@ class Channel:
         stream = copy(channel._stream)
         if stream is not None:
             stream.channel = self
-            if stream == self._stream and (
+            stream.inherit_tags(self._stream)
+            if self.acl_based and self._verify_drops and not channel._verify_drops:
+                # A directory channel can become a named reward channel during a reload.
+                # Its flag only transfers to the same game and broadcast. Regular ACL
+                # channels assume Drops, so they provide no independent confirmation.
+                stream.drops_enabled = (
+                    stream == self._stream and stream.game == self.game
+                    and (self.drops_enabled or (not channel.acl_based and stream.drops_enabled))
+                )
+            elif stream == self._stream and (
                 not channel._verify_drops
                 or channel.acl_based and self.drops_enabled and stream.game == self.game
             ):
@@ -484,6 +587,11 @@ class Channel:
         channel_data: JsonType | None = response["data"]["user"]
         if channel_data is None:
             return None
+        if self._verify_drops and not self.acl_based:
+            # a listed idle channel has no directory entry to fall back on: a gap in its stream data is fine
+            idle = self._login in getattr(self._twitch.settings, "idle_channels", ())
+            if not (idle or Stream.valid_optional_user(channel_data)) or str(channel_data.get("id")) != str(self.id):
+                raise MinerException("Invalid channel discovery response")
         # fill in display name
         if self._display_name is None:
             self._display_name = channel_data["displayName"]
@@ -511,8 +619,6 @@ class Channel:
             if self.acl_based and stream == self._stream and stream.game == self.game:
                 # AvailableDrops lists regular campaigns only: keep a flag confirmed for this broadcast.
                 stream.drops_enabled = stream.drops_enabled or self.drops_enabled
-        elif not stream.drops_enabled:
-            stream.drops_enabled = await self.fetch_drops_enabled(stream.game)
         return stream
 
     async def fetch_drops_enabled(self, game: Game | None) -> bool:
@@ -750,7 +856,7 @@ class Channel:
             return await asyncio.wait_for(self._post_spade(side=side), timeout=5)
         except ExitRequest:
             raise
-        except (MinerException, aiohttp.ClientError, TimeoutError):
+        except (MinerException, aiohttp.ClientError, TimeoutError, ValueError):
             return False
 
     async def _post_spade(self, *, side: bool = False) -> bool:

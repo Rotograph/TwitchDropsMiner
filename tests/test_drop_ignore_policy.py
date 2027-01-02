@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -181,7 +181,7 @@ def test_unused_prerequisite_is_skipped_without_changing_actual_claim_counts():
     assert campaign.finished is False
     assert campaign.claimed_drops == 0
     assert campaign.remaining_drops == 2
-    assert campaign.can_earn_within(datetime.now(timezone.utc) + timedelta(hours=1)) is False
+    assert campaign.can_earn_within(datetime.now(UTC) + timedelta(hours=1)) is False
 
 
 def test_shared_prerequisite_remains_mineable_for_a_nonignored_branch():
@@ -221,7 +221,7 @@ def test_shared_prerequisite_remains_mineable_for_a_nonignored_branch():
 
 
 def test_wanted_tree_rejects_expired_and_non_mineable_drops_together():
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     campaign = _campaign(
         [
             _drop(
@@ -274,7 +274,7 @@ def test_policy_evaluator_rejects_missing_and_cyclic_dependency_branches():
     assert missing_reward.preconditions_met is False
     assert missing_reward.can_earn() is False
     assert missing.can_earn_within(
-        datetime.now(timezone.utc) + timedelta(hours=1)
+        datetime.now(UTC) + timedelta(hours=1)
     ) is False
 
 
@@ -288,7 +288,7 @@ def test_claimed_cycle_is_mineable_and_time_metrics_are_cycle_safe():
 
     assert campaign.mineable_drop_ids == frozenset({"reward"})
     assert campaign.can_earn_within(
-        datetime.now(timezone.utc) + timedelta(hours=1)
+        datetime.now(UTC) + timedelta(hours=1)
     ) is True
     assert campaign.required_minutes == 30
     assert campaign.remaining_minutes == 15

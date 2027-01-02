@@ -132,11 +132,13 @@ def test_explicit_lan_http_and_root_https_destinations_are_allowed(value, expect
 
 @pytest.mark.asyncio
 async def test_protocol_uses_only_selected_instance_and_keeps_tickets_out_of_repr():
-    async with instance(headers={"Set-Cookie": "ignored=server-secret"}) as (address, requests):
-        async with login_helper.HelperHTTP(login_helper.HelperDestination(address), clock=lambda: CLOCK) as client:
-            ticket = await client.connect()
-            assert CONNECTION not in repr(ticket)
-            assert await client.send(ticket, seed()) == 123
+    async with (
+        instance(headers={"Set-Cookie": "ignored=server-secret"}) as (address, requests),
+        login_helper.HelperHTTP(login_helper.HelperDestination(address), clock=lambda: CLOCK) as client,
+    ):
+        ticket = await client.connect()
+        assert CONNECTION not in repr(ticket)
+        assert await client.send(ticket, seed()) == 123
     assert [row[0] for row in requests] == ["/api/helper/connect", "/api/helper/session"]
     assert requests[0][2] == {}
     assert "Authorization" not in requests[0][1]
@@ -151,11 +153,13 @@ async def test_protocol_uses_only_selected_instance_and_keeps_tickets_out_of_rep
 async def test_admission_redirect_never_connects_to_another_destination(insecure):
     async with instance() as (other, other_requests):
         # --insecure accepts only HTTPS on private addresses.
-        async with instance(connect_status=307, headers={"Location": other + "/api/helper/connect"},
-                            ssl_context=loopback_tls() if insecure else None) as (address, _requests):
-            async with login_helper.HelperHTTP(login_helper.HelperDestination(address), insecure=insecure) as client:
-                with pytest.raises(SessionError, match="HELPER_REDIRECT"):
-                    await client.connect()
+        async with (
+            instance(connect_status=307, headers={"Location": other + "/api/helper/connect"},
+                            ssl_context=loopback_tls() if insecure else None) as (address, _requests),
+            login_helper.HelperHTTP(login_helper.HelperDestination(address), insecure=insecure) as client,
+        ):
+            with pytest.raises(SessionError, match="HELPER_REDIRECT"):
+                await client.connect()
         assert other_requests == []
 
 
@@ -187,10 +191,12 @@ async def test_native_cli_connects_with_only_url_and_no_terminal_input(tmp_path)
     [], "private-error", {"version": 1},
 ])
 async def test_admission_rejects_untrusted_or_expired_protocol(response):
-    async with instance(connect=response) as (address, _requests):
-        async with login_helper.HelperHTTP(login_helper.HelperDestination(address), clock=lambda: CLOCK) as client:
-            with pytest.raises(SessionError, match="HELPER_RESPONSE"):
-                await client.connect()
+    async with (
+        instance(connect=response) as (address, _requests),
+        login_helper.HelperHTTP(login_helper.HelperDestination(address), clock=lambda: CLOCK) as client,
+    ):
+        with pytest.raises(SessionError, match="HELPER_RESPONSE"):
+            await client.connect()
 
 
 @pytest.mark.asyncio
@@ -203,23 +209,27 @@ async def test_admission_rejects_untrusted_or_expired_protocol(response):
     {"success": True}, [],
 ])
 async def test_upload_never_reports_success_without_ready_renewed_server_state(response):
-    async with instance(complete=response, receipts=[response]) as (address, _requests):
-        async with login_helper.HelperHTTP(login_helper.HelperDestination(address), clock=lambda: CLOCK,
-                receipt_attempts=2, receipt_interval=0) as client:
-            with pytest.raises(SessionError, match="HELPER_RESULT_UNKNOWN"):
-                await client.send(await client.connect(), seed())
+    async with (
+        instance(complete=response, receipts=[response]) as (address, _requests),
+        login_helper.HelperHTTP(login_helper.HelperDestination(address), clock=lambda: CLOCK,
+                receipt_attempts=2, receipt_interval=0) as client,
+    ):
+        with pytest.raises(SessionError, match="HELPER_RESULT_UNKNOWN"):
+            await client.send(await client.connect(), seed())
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("insecure", [False, True])
 async def test_redirect_cannot_receive_credentials(insecure):
     async with instance() as (other, other_requests):
-        async with instance(complete_status=307, headers={"Location": other + "/api/helper/session"},
-                            ssl_context=loopback_tls() if insecure else None) as (address, _requests):
-            async with login_helper.HelperHTTP(login_helper.HelperDestination(address), clock=lambda: CLOCK,
-                                              insecure=insecure) as client:
-                with pytest.raises(SessionError, match="HELPER_REDIRECT"):
-                    await client.send(await client.connect(), seed())
+        async with (
+            instance(complete_status=307, headers={"Location": other + "/api/helper/session"},
+                            ssl_context=loopback_tls() if insecure else None) as (address, _requests),
+            login_helper.HelperHTTP(login_helper.HelperDestination(address), clock=lambda: CLOCK,
+                                              insecure=insecure) as client,
+        ):
+            with pytest.raises(SessionError, match="HELPER_REDIRECT"):
+                await client.send(await client.connect(), seed())
         assert other_requests == []
 
 
@@ -424,10 +434,12 @@ async def test_native_browser_removes_auxiliary_temp_files_without_touching_pare
 
 @pytest.mark.asyncio
 async def test_lost_ack_recovers_receipt_without_reposting_credentials():
-    async with instance(lose_ack=True, receipts=[{"state": "pending"}, accepted()]) as (address, requests):
-        async with login_helper.HelperHTTP(login_helper.HelperDestination(address), clock=lambda: CLOCK,
-                receipt_attempts=3, receipt_interval=0) as client:
-            assert await client.send(await client.connect(), seed()) == 123
+    async with (
+        instance(lose_ack=True, receipts=[{"state": "pending"}, accepted()]) as (address, requests),
+        login_helper.HelperHTTP(login_helper.HelperDestination(address), clock=lambda: CLOCK,
+                receipt_attempts=3, receipt_interval=0) as client,
+    ):
+        assert await client.send(await client.connect(), seed()) == 123
     assert [row[0] for row in requests] == [
         "/api/helper/connect", "/api/helper/session", "/api/helper/result", "/api/helper/result"]
     assert requests[-1][2] is None
@@ -436,11 +448,13 @@ async def test_lost_ack_recovers_receipt_without_reposting_credentials():
 
 @pytest.mark.asyncio
 async def test_unconfirmed_lost_ack_reports_unknown_without_reopening_admission():
-    async with instance(lose_ack=True, receipts=[{"state": "pending"}]) as (address, requests):
-        async with login_helper.HelperHTTP(login_helper.HelperDestination(address), clock=lambda: CLOCK,
-                receipt_attempts=2, receipt_interval=0) as client:
-            with pytest.raises(SessionError, match="HELPER_RESULT_UNKNOWN"):
-                await client.send(await client.connect(), seed())
+    async with (
+        instance(lose_ack=True, receipts=[{"state": "pending"}]) as (address, requests),
+        login_helper.HelperHTTP(login_helper.HelperDestination(address), clock=lambda: CLOCK,
+                receipt_attempts=2, receipt_interval=0) as client,
+    ):
+        with pytest.raises(SessionError, match="HELPER_RESULT_UNKNOWN"):
+            await client.send(await client.connect(), seed())
     assert len(requests) == 4
     assert [row[0] for row in requests].count("/api/helper/connect") == 1
     assert [row[0] for row in requests].count("/api/helper/session") == 1
@@ -453,55 +467,65 @@ async def test_unconfirmed_lost_ack_reports_unknown_without_reopening_admission(
     "REPLAY", "SDK_SEED", "SDK_COOKIE", "SDK_PAGE",
 ])
 async def test_admission_preserves_known_validation_codes_without_reposting(code):
-    async with instance(complete={"detail": "session_" + code.lower()}, complete_status=400) as (address, requests):
-        async with login_helper.HelperHTTP(login_helper.HelperDestination(address), clock=lambda: CLOCK) as client:
-            with pytest.raises(SessionError) as error:
-                await client.send(await client.connect(), seed())
-            assert error.value.code == code
+    async with (
+        instance(complete={"detail": "session_" + code.lower()}, complete_status=400) as (address, requests),
+        login_helper.HelperHTTP(login_helper.HelperDestination(address), clock=lambda: CLOCK) as client,
+    ):
+        with pytest.raises(SessionError) as error:
+            await client.send(await client.connect(), seed())
+        assert error.value.code == code
     assert [row[0] for row in requests] == ["/api/helper/connect", "/api/helper/session"]
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("detail", ["session_private-secret", "session_auth\nprivate-secret", ["session_auth"], {"private-secret": 1}, None])
 async def test_admission_never_echoes_unrecognized_remote_details(detail):
-    async with instance(complete={"detail": detail}, complete_status=400) as (address, requests):
-        async with login_helper.HelperHTTP(login_helper.HelperDestination(address), clock=lambda: CLOCK) as client:
-            with pytest.raises(SessionError) as error:
-                await client.send(await client.connect(), seed())
-            assert error.value.code == "HELPER_REJECTED"
-            assert "private-secret" not in str(error.value)
+    async with (
+        instance(complete={"detail": detail}, complete_status=400) as (address, requests),
+        login_helper.HelperHTTP(login_helper.HelperDestination(address), clock=lambda: CLOCK) as client,
+    ):
+        with pytest.raises(SessionError) as error:
+            await client.send(await client.connect(), seed())
+        assert error.value.code == "HELPER_REJECTED"
+        assert "private-secret" not in str(error.value)
     assert len(requests) == 2
 
 
 @pytest.mark.asyncio
 async def test_validation_detail_on_connect_remains_generic():
-    async with instance(connect={"detail": "session_auth"}, connect_status=400) as (address, requests):
-        async with login_helper.HelperHTTP(login_helper.HelperDestination(address), clock=lambda: CLOCK) as client:
-            with pytest.raises(SessionError) as error:
-                await client.connect()
-            assert error.value.code == "HELPER_REJECTED"
+    async with (
+        instance(connect={"detail": "session_auth"}, connect_status=400) as (address, requests),
+        login_helper.HelperHTTP(login_helper.HelperDestination(address), clock=lambda: CLOCK) as client,
+    ):
+        with pytest.raises(SessionError) as error:
+            await client.connect()
+        assert error.value.code == "HELPER_REJECTED"
     assert [row[0] for row in requests] == ["/api/helper/connect"]
 
 
 @pytest.mark.asyncio
 async def test_validation_detail_on_5xx_still_reconciles_without_reposting():
-    async with instance(complete={"detail": "session_auth"}, complete_status=500,
-                        receipts=[accepted()]) as (address, requests):
-        async with login_helper.HelperHTTP(login_helper.HelperDestination(address), clock=lambda: CLOCK,
-                receipt_attempts=2, receipt_interval=0) as client:
-            assert await client.send(await client.connect(), seed()) == 123
+    async with (
+        instance(complete={"detail": "session_auth"}, complete_status=500,
+                        receipts=[accepted()]) as (address, requests),
+        login_helper.HelperHTTP(login_helper.HelperDestination(address), clock=lambda: CLOCK,
+                receipt_attempts=2, receipt_interval=0) as client,
+    ):
+        assert await client.send(await client.connect(), seed()) == 123
     assert [row[0] for row in requests] == [
         "/api/helper/connect", "/api/helper/session", "/api/helper/result"]
 
 
 @pytest.mark.asyncio
 async def test_server_browser_start_failure_is_reported_without_receipt_polling():
-    async with instance(complete={"detail": "session_browser_start"}, complete_status=503,
-                        receipts=[{"state": "pending"}]) as (address, requests):
-        async with login_helper.HelperHTTP(login_helper.HelperDestination(address), clock=lambda: CLOCK,
-                receipt_attempts=2, receipt_interval=0) as client:
-            with pytest.raises(SessionError, match="HELPER_SERVER_BROWSER"):
-                await client.send(await client.connect(), seed())
+    async with (
+        instance(complete={"detail": "session_browser_start"}, complete_status=503,
+                        receipts=[{"state": "pending"}]) as (address, requests),
+        login_helper.HelperHTTP(login_helper.HelperDestination(address), clock=lambda: CLOCK,
+                receipt_attempts=2, receipt_interval=0) as client,
+    ):
+        with pytest.raises(SessionError, match="HELPER_SERVER_BROWSER"):
+            await client.send(await client.connect(), seed())
     assert [row[0] for row in requests] == ["/api/helper/connect", "/api/helper/session"]
 
 
@@ -827,10 +851,12 @@ async def test_browser_close_verifies_process_owner_before_sending_close(owned):
     (500, '{"detail":"session_browser_start"}'),
 ])
 async def test_ambiguous_upload_response_recovers_committed_receipt(status, text):
-    async with instance(complete_status=status, complete_text=text, receipts=[{"state": "pending"}, accepted()]) as (address, requests):
-        async with login_helper.HelperHTTP(login_helper.HelperDestination(address), clock=lambda: CLOCK,
-                receipt_attempts=3, receipt_interval=0) as client:
-            assert await client.send(await client.connect(), seed()) == 123
+    async with (
+        instance(complete_status=status, complete_text=text, receipts=[{"state": "pending"}, accepted()]) as (address, requests),
+        login_helper.HelperHTTP(login_helper.HelperDestination(address), clock=lambda: CLOCK,
+                receipt_attempts=3, receipt_interval=0) as client,
+    ):
+        assert await client.send(await client.connect(), seed()) == 123
     assert [row[0] for row in requests] == ["/api/helper/connect", "/api/helper/session", "/api/helper/result", "/api/helper/result"]
 
 
@@ -905,10 +931,12 @@ except asyncio.CancelledError:
 @pytest.mark.asyncio
 @pytest.mark.parametrize("code", sorted(HelperDiagnostics.SERVER_CODES - SessionDiagnostic.HTTP_STATUSES.keys()))
 async def test_all_fixed_server_upload_codes_have_guidance_and_no_repost(code):
-    async with instance(complete={"detail": "session_" + code.lower()}, complete_status=400) as (address, requests):
-        async with login_helper.HelperHTTP(login_helper.HelperDestination(address), clock=lambda: CLOCK) as client:
-            with pytest.raises(SessionError) as error:
-                await client.send(await client.connect(), seed())
+    async with (
+        instance(complete={"detail": "session_" + code.lower()}, complete_status=400) as (address, requests),
+        login_helper.HelperHTTP(login_helper.HelperDestination(address), clock=lambda: CLOCK) as client,
+    ):
+        with pytest.raises(SessionError) as error:
+            await client.send(await client.connect(), seed())
     assert error.value.code == code
     assert error.value.diagnostic.stage == "session_upload"
     assert error.value.diagnostic.http_status == 400
@@ -925,10 +953,12 @@ async def test_all_fixed_server_upload_codes_have_guidance_and_no_repost(code):
 async def test_matching_server_diagnostic_preserves_safe_context_and_actual_http_status(status, server_code, client_code):
     response = {"detail": "session_" + server_code.lower(), "diagnostic": diagnostic(server_code),
                 "private-response": "secret-cookie"}
-    async with instance(complete=response, complete_status=status) as (address, requests):
-        async with login_helper.HelperHTTP(login_helper.HelperDestination(address), clock=lambda: CLOCK) as client:
-            with pytest.raises(SessionError) as error:
-                await client.send(await client.connect(), seed())
+    async with (
+        instance(complete=response, complete_status=status) as (address, requests),
+        login_helper.HelperHTTP(login_helper.HelperDestination(address), clock=lambda: CLOCK) as client,
+    ):
+        with pytest.raises(SessionError) as error:
+            await client.send(await client.connect(), seed())
     result = error.value.diagnostic.to_dict()
     assert result == {**diagnostic(client_code), "http_status": status}
     assert "secret-cookie" not in str(error.value) + json.dumps(result)
@@ -938,10 +968,12 @@ async def test_matching_server_diagnostic_preserves_safe_context_and_actual_http
 @pytest.mark.asyncio
 @pytest.mark.parametrize("untrusted", [None, [], "secret-cookie", {"code": "AUTH"}, {"code": "CATALOG\nsecret-cookie"}])
 async def test_mismatching_or_malformed_diagnostic_never_relabels_server_rejection(untrusted):
-    async with instance(complete={"detail": "session_catalog", "diagnostic": untrusted}, complete_status=400) as (address, requests):
-        async with login_helper.HelperHTTP(login_helper.HelperDestination(address), clock=lambda: CLOCK) as client:
-            with pytest.raises(SessionError) as error:
-                await client.send(await client.connect(), seed())
+    async with (
+        instance(complete={"detail": "session_catalog", "diagnostic": untrusted}, complete_status=400) as (address, requests),
+        login_helper.HelperHTTP(login_helper.HelperDestination(address), clock=lambda: CLOCK) as client,
+    ):
+        with pytest.raises(SessionError) as error:
+            await client.send(await client.connect(), seed())
     assert error.value.code == "HELPER_REJECTED"
     assert error.value.diagnostic.stage == "session_upload"
     assert error.value.diagnostic.http_status == 400
@@ -955,10 +987,12 @@ async def test_matching_diagnostic_drops_arbitrary_context_values():
         "CATALOG", stage="secret-profile", reason="secret-token", operation="private-account",
         upstream_status=True, response="secret-response", headers={"authorization": "secret-cookie"},
     )}
-    async with instance(complete=response, complete_status=400) as (address, _requests):
-        async with login_helper.HelperHTTP(login_helper.HelperDestination(address), clock=lambda: CLOCK) as client:
-            with pytest.raises(SessionError) as error:
-                await client.send(await client.connect(), seed())
+    async with (
+        instance(complete=response, complete_status=400) as (address, _requests),
+        login_helper.HelperHTTP(login_helper.HelperDestination(address), clock=lambda: CLOCK) as client,
+    ):
+        with pytest.raises(SessionError) as error:
+            await client.send(await client.connect(), seed())
     result = error.value.diagnostic.to_dict()
     assert result == {"code": "CATALOG", "stage": "session_upload", "reason": "http_error",
                       "operation": "unknown", "http_status": 400, "upstream_status": None}
@@ -969,12 +1003,14 @@ async def test_matching_diagnostic_drops_arbitrary_context_values():
 @pytest.mark.parametrize("status,code", [(400, "CATALOG"), (400, "SAVE"), (503, "STOPPED")])
 async def test_receipt_reports_fixed_definitive_server_failure_without_reupload(status, code):
     response = {"detail": "session_" + code.lower(), "diagnostic": diagnostic(code)}
-    async with instance(complete_text="gateway secret-cookie", complete_status=502,
-                        receipts=[response], receipt_status=status) as (address, requests):
-        async with login_helper.HelperHTTP(login_helper.HelperDestination(address), clock=lambda: CLOCK,
-                receipt_attempts=2, receipt_interval=0) as client:
-            with pytest.raises(SessionError) as error:
-                await client.send(await client.connect(), seed())
+    async with (
+        instance(complete_text="gateway secret-cookie", complete_status=502,
+                        receipts=[response], receipt_status=status) as (address, requests),
+        login_helper.HelperHTTP(login_helper.HelperDestination(address), clock=lambda: CLOCK,
+                receipt_attempts=2, receipt_interval=0) as client,
+    ):
+        with pytest.raises(SessionError) as error:
+            await client.send(await client.connect(), seed())
     assert error.value.code == code
     assert error.value.diagnostic.stage == "issued_validation"
     assert error.value.diagnostic.http_status == status
@@ -989,12 +1025,14 @@ async def test_receipt_reports_fixed_definitive_server_failure_without_reupload(
                                            (503, "session_unavailable"), (401, "session_catalog"),
                                            (503, "session_catalog")])
 async def test_unavailable_receipt_is_unknown_and_keeps_last_safe_http_context(status, detail):
-    async with instance(complete_status=502, complete_text="private-response",
-                        receipts=[{"detail": detail}], receipt_status=status) as (address, requests):
-        async with login_helper.HelperHTTP(login_helper.HelperDestination(address), clock=lambda: CLOCK,
-                receipt_attempts=2, receipt_interval=0) as client:
-            with pytest.raises(SessionError) as error:
-                await client.send(await client.connect(), seed())
+    async with (
+        instance(complete_status=502, complete_text="private-response",
+                        receipts=[{"detail": detail}], receipt_status=status) as (address, requests),
+        login_helper.HelperHTTP(login_helper.HelperDestination(address), clock=lambda: CLOCK,
+                receipt_attempts=2, receipt_interval=0) as client,
+    ):
+        with pytest.raises(SessionError) as error:
+            await client.send(await client.connect(), seed())
     assert error.value.code == "HELPER_RESULT_UNKNOWN"
     assert error.value.diagnostic.stage == "helper_receipt"
     assert error.value.diagnostic.http_status == status
@@ -1007,11 +1045,13 @@ async def test_unavailable_receipt_is_unknown_and_keeps_last_safe_http_context(s
 async def test_pending_receipt_retains_ambiguous_upload_diagnostic_without_claiming_failure():
     response = {"detail": "session_helper_failed", "diagnostic": diagnostic(
         "HELPER_FAILED", stage="server_issuance", reason="unexpected_exception", operation="unknown", upstream_status=None)}
-    async with instance(complete=response, complete_status=503, receipts=[{"state": "pending"}]) as (address, requests):
-        async with login_helper.HelperHTTP(login_helper.HelperDestination(address), clock=lambda: CLOCK,
-                receipt_attempts=2, receipt_interval=0) as client:
-            with pytest.raises(SessionError) as error:
-                await client.send(await client.connect(), seed())
+    async with (
+        instance(complete=response, complete_status=503, receipts=[{"state": "pending"}]) as (address, requests),
+        login_helper.HelperHTTP(login_helper.HelperDestination(address), clock=lambda: CLOCK,
+                receipt_attempts=2, receipt_interval=0) as client,
+    ):
+        with pytest.raises(SessionError) as error:
+            await client.send(await client.connect(), seed())
     assert error.value.code == "HELPER_RESULT_UNKNOWN"
     assert error.value.diagnostic.stage == "server_issuance"
     assert error.value.diagnostic.reason == "unexpected_exception"
@@ -1021,11 +1061,13 @@ async def test_pending_receipt_retains_ambiguous_upload_diagnostic_without_claim
 
 @pytest.mark.asyncio
 async def test_malformed_receipt_preserves_last_safe_parse_failure():
-    async with instance(lose_ack=True, receipt_status=502, receipt_text="secret-cookie") as (address, requests):
-        async with login_helper.HelperHTTP(login_helper.HelperDestination(address), clock=lambda: CLOCK,
-                receipt_attempts=2, receipt_interval=0) as client:
-            with pytest.raises(SessionError) as error:
-                await client.send(await client.connect(), seed())
+    async with (
+        instance(lose_ack=True, receipt_status=502, receipt_text="secret-cookie") as (address, requests),
+        login_helper.HelperHTTP(login_helper.HelperDestination(address), clock=lambda: CLOCK,
+                receipt_attempts=2, receipt_interval=0) as client,
+    ):
+        with pytest.raises(SessionError) as error:
+            await client.send(await client.connect(), seed())
     assert error.value.code == "HELPER_RESULT_UNKNOWN"
     assert error.value.diagnostic.stage == "helper_receipt"
     assert error.value.diagnostic.reason == "invalid_json"
@@ -1109,10 +1151,12 @@ async def test_helper_transport_failure_has_safe_reason_without_exception_text(f
 
 @pytest.mark.asyncio
 async def test_response_limit_is_distinct_from_server_rejection():
-    async with instance(connect={"private-value": "secret-cookie" * 10000}) as (address, _requests):
-        async with login_helper.HelperHTTP(login_helper.HelperDestination(address)) as client:
-            with pytest.raises(SessionError) as error:
-                await client.connect()
+    async with (
+        instance(connect={"private-value": "secret-cookie" * 10000}) as (address, _requests),
+        login_helper.HelperHTTP(login_helper.HelperDestination(address)) as client,
+    ):
+        with pytest.raises(SessionError) as error:
+            await client.connect()
     assert error.value.code == "HELPER_RESPONSE"
     assert error.value.diagnostic.stage == "helper_connect"
     assert error.value.diagnostic.reason == "response_limit"
@@ -1122,10 +1166,12 @@ async def test_response_limit_is_distinct_from_server_rejection():
 
 @pytest.mark.asyncio
 async def test_malformed_upload_error_keeps_status_and_parse_reason_without_receipt_replay():
-    async with instance(complete_text="secret-cookie", complete_status=400) as (address, requests):
-        async with login_helper.HelperHTTP(login_helper.HelperDestination(address), clock=lambda: CLOCK) as client:
-            with pytest.raises(SessionError) as error:
-                await client.send(await client.connect(), seed())
+    async with (
+        instance(complete_text="secret-cookie", complete_status=400) as (address, requests),
+        login_helper.HelperHTTP(login_helper.HelperDestination(address), clock=lambda: CLOCK) as client,
+    ):
+        with pytest.raises(SessionError) as error:
+            await client.send(await client.connect(), seed())
     assert error.value.code == "HELPER_REJECTED"
     assert error.value.diagnostic.stage == "session_upload"
     assert error.value.diagnostic.reason == "invalid_json"
@@ -1139,10 +1185,12 @@ async def test_malformed_upload_error_keeps_status_and_parse_reason_without_rece
                                                     (503, "session_helper_failed", "HELPER_FAILED"),
                                                     (400, "session_format", "FORMAT")])
 async def test_connect_preserves_fixed_admission_errors_before_credentials(status, detail, expected):
-    async with instance(connect={"detail": detail}, connect_status=status) as (address, requests):
-        async with login_helper.HelperHTTP(login_helper.HelperDestination(address)) as client:
-            with pytest.raises(SessionError) as error:
-                await client.connect()
+    async with (
+        instance(connect={"detail": detail}, connect_status=status) as (address, requests),
+        login_helper.HelperHTTP(login_helper.HelperDestination(address)) as client,
+    ):
+        with pytest.raises(SessionError) as error:
+            await client.connect()
     assert error.value.code == expected
     assert error.value.diagnostic.stage == "helper_connect"
     assert error.value.diagnostic.http_status == status
@@ -1151,13 +1199,15 @@ async def test_connect_preserves_fixed_admission_errors_before_credentials(statu
 
 @pytest.mark.asyncio
 async def test_mismatched_receipt_diagnostic_remains_unknown_instead_of_definitive():
-    async with instance(complete_status=502, complete_text="secret-response",
+    async with (
+        instance(complete_status=502, complete_text="secret-response",
                         receipts=[{"detail": "session_catalog", "diagnostic": diagnostic("AUTH")}],
-                        receipt_status=400) as (address, requests):
-        async with login_helper.HelperHTTP(login_helper.HelperDestination(address), clock=lambda: CLOCK,
-                receipt_attempts=2, receipt_interval=0) as client:
-            with pytest.raises(SessionError) as error:
-                await client.send(await client.connect(), seed())
+                        receipt_status=400) as (address, requests),
+        login_helper.HelperHTTP(login_helper.HelperDestination(address), clock=lambda: CLOCK,
+                receipt_attempts=2, receipt_interval=0) as client,
+    ):
+        with pytest.raises(SessionError) as error:
+            await client.send(await client.connect(), seed())
     assert error.value.code == "HELPER_RESULT_UNKNOWN"
     assert error.value.diagnostic.stage == "helper_receipt"
     assert error.value.diagnostic.reason == "http_error"
@@ -1168,7 +1218,9 @@ async def test_mismatched_receipt_diagnostic_remains_unknown_instead_of_definiti
 @pytest.mark.asyncio
 async def test_wrong_status_validation_diagnostic_keeps_upload_ambiguous():
     response = {"detail": "session_catalog", "diagnostic": diagnostic("CATALOG")}
-    async with instance(complete=response, complete_status=503, receipts=[accepted()]) as (address, requests):
-        async with login_helper.HelperHTTP(login_helper.HelperDestination(address), clock=lambda: CLOCK) as client:
-            assert await client.send(await client.connect(), seed()) == 123
+    async with (
+        instance(complete=response, complete_status=503, receipts=[accepted()]) as (address, requests),
+        login_helper.HelperHTTP(login_helper.HelperDestination(address), clock=lambda: CLOCK) as client,
+    ):
+        assert await client.send(await client.connect(), seed()) == 123
     assert [row[0] for row in requests] == ["/api/helper/connect", "/api/helper/session", "/api/helper/result"]

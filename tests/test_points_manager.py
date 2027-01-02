@@ -27,9 +27,10 @@ def manager(idle=("a", "b", "c")):
         channels={1: chan(1, "a"), 2: chan(2, "b", online=False)},
         settings=SimpleNamespace(idle_channels=list(idle)),
         idle_watch=SimpleNamespace(balances={1: 900}, points_paused=False, active=True, history=PointsHistory(),
-                                   side_channel=None, side_idle=None, idle_watched=lambda _channel_id: None,
+                                   side=False, side_channel=None, side_idle=None, idle_watched=lambda _channel_id: None,
                                    bet_log=BetLog(None)),
         logged_in_user_id=lambda: None,
+        watching_channel=SimpleNamespace(get_with_default=lambda default: default),
     )
     log = ConsoleOutputManager(broadcaster, event="points_output", echo=False)
     return PointsManager(broadcaster, twitch, log), broadcaster, twitch
@@ -44,12 +45,12 @@ async def test_state_payload_lists_every_listed_channel_in_list_order():
     points, _, _ = manager()
     assert points.get_state() == {"paused": False, "active": True, "channels": [
         {"login": "a", "name": "A", "live": True, "balance": 900, "stored": False, "last_gain": None, "side": False,
-         "watching": False},
+         "watched": None, "watching_for": None, "watching": False},
         {"login": "b", "name": "B", "live": False, "balance": None, "stored": False, "last_gain": None,
-         "side": False, "watching": False},
+         "watched": None, "watching_for": None, "side": False, "watching": False},
         # listed but not tracked (yet): its login as name, offline, unknown balance
         {"login": "c", "name": "c", "live": False, "balance": None, "stored": False, "last_gain": None,
-         "side": False, "watching": False},
+         "watched": None, "watching_for": None, "side": False, "watching": False},
     ], "side_idle": None}
 
 
@@ -88,6 +89,31 @@ async def test_no_stored_balance_of_another_account(account):
     twitch.logged_in_user_id = lambda: account
     row = points.get_state()["channels"][2]
     assert (row["balance"], row["stored"]) == (None, False)
+
+
+@pytest.mark.asyncio
+async def test_rows_carry_watch_time_in_minutes_and_the_current_watch_of_either_slot():
+    points, _, twitch = manager()
+    twitch.logged_in_user_id = lambda: 5
+    history = twitch.idle_watch.history
+    history.use_account(5)
+    clock = {"mono": 0.0}
+    history._monotonic = lambda: clock["mono"]
+    for _ in range(13):
+        history.watch(1, "a")
+        history.watch(2, "b")
+        clock["mono"] += 10
+    history.channels[1]["watched"] += 3600
+
+    def times():
+        return [(row["watched"], row["watching_for"]) for row in points.get_state()["channels"]]
+
+    assert times() == [(62, None), (2, None), (None, None)]  # watched before, not now
+    twitch.watching_channel.get_with_default = lambda _default: twitch.channels[1]  # the drop watch
+    twitch.idle_watch.side_channel = twitch.channels[2]
+    assert times() == [(62, 2), (2, 2), (None, None)]
+    twitch.logged_in_user_id = lambda: 6  # another account's history is not shown
+    assert times() == [(None, None)] * 3
 
 
 @pytest.mark.asyncio
@@ -189,7 +215,7 @@ async def test_initial_state_is_the_state_plus_the_log_history():
 def place(twitch, event_id, user_id):
     return twitch.idle_watch.bet_log.sending(
         event_id=event_id, user_id=user_id, channel_id=1, login="a", channel="A", title="t", outcome="o",
-        stake=10, odds=2.0,
+        stake=10, odds=2.0, outcomes=[],
     )
 
 
@@ -264,6 +290,7 @@ PLACEHOLDERS = {
     "topic_limit": set(),
     "side_stopped": {"channel", "reason"}, "side_idle": {"count", "reasons"}, "side_idle_none_live": set(),
     "side_again": {"channel"},
+    "watch_unpaid": {"channel", "minutes"},
 }
 
 
@@ -341,3 +368,12 @@ class TestPauseAPI:
         browser, _ = client
         monkeypatch.setattr(web, "twitch_client", None)
         assert browser.post("/api/points/pause", json={"paused": True}).status_code == 503
+
+
+def test_both_main_mode_picks_are_marked_as_watched():
+    points, _, twitch = manager()
+    idle, a = twitch.idle_watch, twitch.channels[1]
+    idle.side_channel = a
+    assert [(c["login"], c["watching"], c["side"]) for c in points.get_state()["channels"]][0] == ("a", True, True)
+    idle.side = True  # side mode: only the loop's own pick counts, as idle_watched() says
+    assert points.get_state()["channels"][0]["watching"] is False

@@ -12,7 +12,7 @@ from tests.test_session_controller import controller, seed  # noqa: F401
 
 
 @pytest.fixture
-def helper(controller):
+def helper(controller):  # noqa: F811
     control, session, clock, issuer = controller
     connections = HelperConnections(control, clock=lambda: clock[0])
     control.on_change = connections.session_changed

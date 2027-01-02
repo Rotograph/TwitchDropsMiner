@@ -2,7 +2,7 @@ from collections.abc import Iterable, Iterator
 from datetime import UTC, datetime
 
 from src.config.constants import MINING_LOOKAHEAD
-from src.config.reward_priority import RewardPriority
+from src.config.reward_priority import CrossGameRewards, RewardPriority
 from src.config.settings import Settings
 from src.models.campaign import DropsCampaign
 from src.models.drop import TimedDrop
@@ -13,10 +13,10 @@ from src.services.game_order import TemporaryGameOrder
 class StreamSelector:
     @staticmethod
     def iter_wanted_drop_benefits(
-        campaign: DropsCampaign, mining_benefits: dict[str, bool], now: datetime,
+        drops: Iterable[TimedDrop], mining_benefits: dict[str, bool], now: datetime,
     ) -> Iterator[tuple[TimedDrop, list[str]]]:
         """Yield queue-eligible drops and wanted benefits, including sequential rewards."""
-        for drop in campaign.drops:
+        for drop in drops:
             if (
                 not drop.is_watch_drop
                 or drop.is_claimed
@@ -38,7 +38,9 @@ class StreamSelector:
         self, campaign: DropsCampaign, mining_benefits: dict[str, bool], now: datetime,
         policy: RewardPriority | None = None,
     ) -> list[dict]:
-        drops = list(self.iter_wanted_drop_benefits(campaign, mining_benefits, now))
+        restricted = policy is not None and CrossGameRewards.active(policy.settings)
+        targets = campaign.mining_targets if restricted else campaign.drops
+        drops = list(self.iter_wanted_drop_benefits(targets, mining_benefits, now))
         if policy is not None and policy.enabled:
             drops.sort(key=lambda entry: policy.eligible_drop_key(entry[0]))
         return [
@@ -57,13 +59,13 @@ class StreamSelector:
         ]
 
     def _get_wanted_campaigns(
-        self, campaigns: Iterable[DropsCampaign], settings: Settings, policy: RewardPriority,
+        self, campaigns: Iterable[DropsCampaign], benefits: dict[str, bool], policy: RewardPriority,
         now: datetime, stamp: datetime,
     ) -> Iterator[tuple[Game, dict]]:
         """Yield the queue entry of each campaign with a wanted drop before the stamp."""
         for campaign in campaigns:
             if campaign.can_earn_within(stamp) and (
-                drops := self._get_wanted_drops(campaign, settings.mining_benefits, now, policy)
+                drops := self._get_wanted_drops(campaign, benefits, now, policy)
             ):
                 yield campaign.game, {
                     "id": campaign.id, "name": campaign.name, "url": campaign.campaign_url, "drops": drops,
@@ -92,22 +94,25 @@ class StreamSelector:
 
         for game_name in settings.games_to_watch:
             matching = [campaign for campaign in campaigns if campaign.game.name.lower() == game_name.lower()]
-            entries = [entry for _, entry in self._get_wanted_campaigns(matching, settings, policy, now, next_hour)]
+            entries = [
+                entry for _, entry in
+                self._get_wanted_campaigns(matching, settings.mining_benefits, policy, now, next_hour)
+            ]
             if entries:
                 first = matching[0].game
                 queue.setdefault(first.id, self._game_entry(first, game_name, entries))
 
-        if getattr(settings, "priority_list_only", True) is False:
+        if benefits := CrossGameRewards.unlisted(settings):
             # The Mining list wins: its games are queued before this fallback runs.
-            skipped_names = {
-                name.lower() for name in (*settings.games_to_watch, *getattr(settings, "excluded_games", []))
-            }
+            listed = {name.lower() for name in settings.games_to_watch}
+            excluded = {name.casefold() for name in getattr(settings, "excluded_games", [])}
             others = sorted(
                 (campaign for campaign in campaigns
-                 if campaign.game.name.lower() not in skipped_names and campaign.game.id not in queue),
+                 if campaign.game.name.lower() not in listed and campaign.game.name.casefold() not in excluded
+                 and campaign.game.id not in queue),
                 key=lambda campaign: (campaign.ends_at, campaign.game.name.lower()),
             )
-            for other, entry in self._get_wanted_campaigns(others, settings, policy, now, next_hour):
+            for other, entry in self._get_wanted_campaigns(others, benefits, policy, now, next_hour):
                 queue.setdefault(other.id, self._game_entry(other, other.name, []))["campaigns"].append(entry)
 
         wanted_games = list(queue.values())

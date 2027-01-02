@@ -1,6 +1,6 @@
 """Regression coverage for issue #103 and the upstream special-category exceptions."""
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from unittest.mock import MagicMock
 
 import pytest
@@ -32,7 +32,7 @@ def twitch():
 
 
 def _campaign(twitch, game, *, acl=True, acl_enabled=True, benefit_type="EMOTE"):
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     start = (now - timedelta(days=1)).isoformat()
     end = (now + timedelta(days=1)).isoformat()
     campaign = DropsCampaign(
@@ -219,7 +219,7 @@ def test_special_campaign_preserves_earning_requirements(twitch, blocker):
         benefit_type="DIRECT_ENTITLEMENT" if blocker == "unlinked" else "EMOTE",
     )
     drop = campaign.timed_drops["event-drop"]
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     match blocker:
         case "expired_campaign":
             campaign.ends_at = now - timedelta(seconds=1)
@@ -288,7 +288,7 @@ def test_live_special_participant_replaces_unwatchable_current_channel(twitch, r
     if reason == "offline":
         current._stream = None
     elif reason == "expired_campaign":
-        current_campaign.ends_at = datetime.now(timezone.utc) - timedelta(seconds=1)
+        current_campaign.ends_at = datetime.now(UTC) - timedelta(seconds=1)
     else:
         twitch.wanted_games = [candidate_campaign.game]
 

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import importlib
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import patch
 from urllib.parse import quote
@@ -101,9 +101,8 @@ async def test_delete_history_endpoint_clears():
 async def test_delete_history_endpoint_returns_500_when_clear_cannot_be_saved():
     client = _fake_client()
     client.drop_history.clear = lambda: False
-    with patch.object(web_app, "twitch_client", client):
-        with pytest.raises(web_app.HTTPException) as failure:
-            await web_app.clear_history()
+    with patch.object(web_app, "twitch_client", client), pytest.raises(web_app.HTTPException) as failure:
+        await web_app.clear_history()
 
     assert failure.value.status_code == 500
     assert failure.value.detail == "history_not_saved"
@@ -121,4 +120,4 @@ def test_parse_history_since_accepts_date_and_datetime():
     "2026-02-03T02:30:00Z", "2026-02-03 02:30:00", "2026-02-03T02:30:00",
 ])
 def test_history_since_preserves_instant_and_normalizes_to_utc(value):
-    assert web_app._parse_history_since(value) == datetime(2026, 2, 3, 2, 30, tzinfo=timezone.utc)
+    assert web_app._parse_history_since(value) == datetime(2026, 2, 3, 2, 30, tzinfo=UTC)

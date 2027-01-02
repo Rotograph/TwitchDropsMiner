@@ -76,6 +76,19 @@ class PredictionStrategy:
         return max(indexes, key=users.__getitem__)
 
     @classmethod
+    def snapshot(cls, outcomes: object, index: int | None, mark: str = "picked") -> list[JsonType]:
+        """Title, users and points of every outcome for the logs; mark is true on the one at index. [] when malformed."""
+        if not isinstance(outcomes, list) or not all(isinstance(o, dict) for o in outcomes):
+            return []
+        return [
+            {
+                "title": title if isinstance(title := o.get("title"), str) else "",
+                "users": cls._count(o, "total_users"), "points": cls._count(o, "total_points"), mark: i == index,
+            }
+            for i, o in enumerate(outcomes)
+        ]
+
+    @classmethod
     def pool(cls, outcomes: list[JsonType]) -> int:
         """All points placed on the outcomes."""
         return sum(cls._count(o, "total_points") for o in outcomes)
@@ -134,6 +147,8 @@ class Predictions:
         # ids of bets sent while running, until their result: they keep the result topic (the bet log
         # gates the results)
         self._placed: dict[str, None] = {}
+        # events whose end is in the prediction log: Twitch can report it more than once
+        self._ended: dict[str, None] = {}
 
     def clear(self) -> None:
         """Drop the open events and their timers when the loop stops; handled ids stay."""
@@ -176,6 +191,7 @@ class Predictions:
             # locked, resolved or canceled: no bet any more, also not after a late ACTIVE; checked before
             # listed(), which is None for a moment after a channel reload
             self._handle(event_id)
+            self._log_end(channel_id, event_id, event)
             return
         if self._service.bet_log.has(event_id):
             # bet on before a restart (_handled is empty then); one that still waits to be sent stays as it is
@@ -207,6 +223,21 @@ class Predictions:
             task.cancel()
         self._latest.pop(event_id, None)
         self._no_window.pop(event_id, None)
+
+    def _log_end(self, channel_id: int, event_id: str, event: JsonType) -> None:
+        """Log the winner and the final points of an event once, also of one without a bet."""
+        status = event.get("status")
+        if status not in ("RESOLVED", "CANCELED") or event_id in self._ended:
+            return
+        remember(self._ended, event_id)
+        outcomes, winner = event.get("outcomes"), event.get("winning_outcome_id")
+        won = None
+        if isinstance(outcomes, list) and isinstance(winner, str):
+            won = next((i for i, o in enumerate(outcomes) if isinstance(o, dict) and o.get("id") == winner), None)
+        self._service.prediction_log.write(
+            "ended", event_id, channel_id=channel_id, title=self._title(event), status=status,
+            outcomes=PredictionStrategy.snapshot(outcomes, won, "won"),
+        )
 
     def _skip(self, channel: Channel, event: JsonType, why: str) -> None:
         logger.info("No bet on %s (%s)", channel.name, why)
@@ -252,7 +283,7 @@ class Predictions:
             return
         await self.bet(event_id)
 
-    def _refusal(self, channel: Channel, event: JsonType) -> tuple[str, int, int, float] | str:
+    def _refusal(self, channel: Channel, event: JsonType, stake: int | None = None) -> tuple[str, int, int, float] | str:
         """(outcome id, outcome index, amount, odds after the stake) of the bet to place, or why there is none."""
         tw = self._twitch
         if not self._service.may_act(channel, "predictions_enabled"):
@@ -287,6 +318,8 @@ class Predictions:
             amount = min(amount, cap)
             if amount < MIN_BET:
                 return "stake above the pool share"
+        if stake is not None:
+            amount = min(amount, stake)  # a queued bet keeps its stake, also when the balance grew
         odds = PredictionStrategy.odds(outcomes, index, amount)
         assert odds is not None  # a stake of at least MIN_BET always gives odds
         if st.prediction_min_odds > 1.0 and odds < st.prediction_min_odds:
@@ -312,6 +345,11 @@ class Predictions:
             return
         if isinstance(choice, str):
             self._skip(channel, event, choice)
+            self._service.prediction_log.write(
+                "skipped", event_id, channel_id=channel.id, login=channel.login, title=title, reason=choice,
+                balance=self._service.balances.get(channel.id),
+                outcomes=PredictionStrategy.snapshot(event.get("outcomes"), None),
+            )
             return
         outcome_id, index, amount, odds = choice
         user_id = self._twitch.logged_in_user_id()
@@ -326,6 +364,7 @@ class Predictions:
         record = bet_log.sending(
             event_id=event_id, user_id=user_id, channel_id=channel.id, login=channel.login, channel=channel.name,
             title=title, outcome=outcome, stake=amount, odds=odds,
+            outcomes=PredictionStrategy.snapshot(event["outcomes"], index),
         )
         if record is None:
             logger.warning("No bet on %s: it could not be recorded in the bet log", channel.name)
@@ -338,11 +377,17 @@ class Predictions:
             "transactionID": secrets.token_hex(16),
         }})
         before = self._service.balances[channel.id]
-        # sent once: it spends points
-        response, code = await self._send(op, lambda: (
+
+        def still_due() -> bool:
             # handled anew while it waited: the event ended, or the account bet on it itself
-            self._handled.get(event_id) is attempt and self._service.may_act(channel, "predictions_enabled")
-        ))
+            if self._handled.get(event_id) is not attempt:
+                return False
+            # a limit, the strategy or the balance may have changed since
+            current = self._refusal(channel, event, amount)
+            return not isinstance(current, str) and current[1] == index and current[2] >= amount
+
+        # sent once: it spends points
+        response, code = await self._send(op, still_due)
         if code == NOT_SENT:
             # Twitch never saw it: its record goes, and a later update of the event may still bet; not when it
             # ended, the account bet on it itself, or another login took the event over
@@ -352,11 +397,14 @@ class Predictions:
             return
         if response is not None:
             code = error_code(response, "makePrediction")
-        elif code != GQLException.__name__:
+            unknown = code is not None and code.lower() == "unknown"
+        else:
+            unknown = code != GQLException.__name__
+        if unknown:
             # The bet may have been placed: no answer (a timeout, a lost connection, an unconfirmed HTTP
-            # reply) or GQLServerError (a top-level server-side error such as "service timeout", or one
-            # without a readable message). Only a plain GQLException names Twitch's refusal (see
-            # GQLClient._refusal).
+            # reply), GQLServerError (a top-level server-side error such as "service timeout", or one
+            # without a readable message) or a reply without a result or a named error. Only a named
+            # error or a plain GQLException is Twitch's refusal (see GQLClient._refusal).
             self._spent(channel, before, amount)
             logger.warning("Bet of %d points on %s may have been placed (%s)", amount, channel.name, code)
             self._twitch.gui.points.log("bet_unknown", points=amount, channel=channel.name, title=title)

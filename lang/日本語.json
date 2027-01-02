@@ -146,7 +146,10 @@
             "show_preview": "サムネイルを表示",
             "hide_preview": "サムネイルを非表示",
             "preview_off": "サムネイルはオフです",
-            "preview_help": "Twitchのサムネイルを読み込み、追加の通信量を使用します。ページを読み込むたびにオフになります。"
+            "preview_help": "Twitchのサムネイルを読み込み、追加の通信量を使用します。ページを読み込むたびにオフになります。",
+            "manual_excluded": "除外したゲームを今回だけ視聴",
+            "manual_watch": "視聴",
+            "manual_unavailable": "チャンネルを利用できません。稼働時間と一時停止の設定を確認して、もう一度お試しください。"
         },
         "inventory": {
             "status": {
@@ -166,6 +169,10 @@
             "skipped_drops": "{count}件をスキップ",
             "ignored_keyword_reason": "キーワードにより無視: {keyword}",
             "ignored_precondition_reason": "{drop} に依存するため無視",
+            "ignored_campaign_reason": "このキャンペーンを無視しているため無視されます",
+            "ignore_campaign": "キャンペーンを無視",
+            "unignore_campaign": "このキャンペーンをマイニング",
+            "ignore_campaign_error": "無視するキャンペーンを更新できませんでした。もう一度お試しください。",
             "skipped_branch_reason": "マイニング可能な報酬がこのドロップに依存していないためスキップ。",
             "reward_grants": "獲得回数: {count}",
             "filters": {
@@ -191,7 +198,9 @@
             "add_game_error": "マイニングリストを保存できませんでした。再試行してください。",
             "link_account": "アカウントを連携",
             "card_view": "カード表示",
-            "list_view": "リスト表示"
+            "list_view": "リスト表示",
+            "group_by_game": "ゲームごとにグループ化",
+            "group_campaigns": "{count} 件のキャンペーン"
         },
         "settings": {
             "general": {
@@ -205,9 +214,9 @@
             "reload": "再読み込み",
             "games_to_watch": "マイニングリスト",
             "games_help": "マイニングリストを選択してください。順序が重要です - ドラッグして優先順位を並べ替えます（上 = 最高優先度）。",
-            "priority_list_only": "優先リストのみ（選択したゲームのみを対象）",
+            "priority_list_only": "優先リストのみ",
             "excluded_games": "除外するゲーム",
-            "excluded_games_help": "1行に1つ、ゲームの正式名を入力してください。「優先リストのみ」がオフのとき、これらのゲームは自動ではマイニングされません。マイニングリストにあるゲームは引き続きマイニングされます。",
+            "excluded_games_help": "1行に1つ、ゲームの正式名を入力してください。マイニングリストにあるゲームを除き、これらのゲームは自動的にスキップされます。",
             "priority_list_only_save_error": "ゲーム優先順位の設定を保存できませんでした。もう一度お試しください。",
             "search_games": "ゲームを検索...",
             "select_linked": "連携済みを選択",
@@ -269,6 +278,11 @@
             "allow_unlinked_campaigns": "未連携と表示されたキャンペーンのマイニングを許可する",
             "allow_unlinked_campaigns_warning": "警告：TDMのアカウント連携チェックのみをスキップします。アカウントは連携されず、Twitchの進捗、Dropsの受け取り、ゲーム内報酬は保証されません。TDMは推定分数を表示する場合があります。TwitchのDropsインベントリを確認し、報酬を受け取るために正しいゲームアカウントを連携してください。",
             "allow_unlinked_campaigns_save_error": "アカウント連携のマイニング設定を保存できませんでした。もう一度お試しください。",
+            "preferred_channels": "優先するチャンネル",
+            "preferred_channels_help": "Twitch のログイン名を 1 行に 1 つ、最大 20 件入力します。優先度と獲得できる Drops が同じ場合、利用可能なチャンネルを上から順に選びます。",
+            "preferred_channels_invalid": "Twitch のログイン名は最大 20 件です。各ログイン名は半角英数字とアンダースコアのみで 25 文字以内にしてください。",
+            "preferred_stream_tags": "優先する言語またはタグ",
+            "preferred_stream_tags_help": "言語コードまたはタグを 1 行に 1 つ入力します（例：ja、日本語、MMORPG）。チャンネルの優先順が同じなら、いずれかに一致する配信を優先します。",
             "prefer_followed_channels": "フォロー中のチャンネルを優先",
             "prefer_followed_channels_help": "配信中のチャンネルの優先度と獲得できるDropsが同じ場合、Twitchでフォローしているチャンネルを優先します。",
             "prefer_followed_channels_save_error": "フォロー中チャンネルの設定を保存できませんでした。もう一度お試しください。",
@@ -336,6 +350,9 @@
                 "test_connection": "接続をテスト"
             },
             "reward_priority_title": "報酬の種類",
+            "cross_game_rewards_title": "マイニングリスト外の報酬",
+            "cross_game_rewards_help": "「優先リストのみ」がオンの場合、リスト内のゲームを優先し、その後で以下の有効な種類の報酬を獲得します。除外ゲームとアカウント連携の条件は引き続き適用されます。",
+            "cross_game_rewards_error": "リスト外の報酬設定を保存できませんでした。もう一度お試しください。",
             "reward_priority_enable": "この順序で報酬の種類を優先する",
             "reward_priority_rank": "{type}の順位",
             "reward_priority_not_mined": "マイニングしない",
@@ -493,6 +510,8 @@
             "col_live": "ステータス",
             "col_balance": "残高",
             "col_last_gain": "最後の獲得",
+            "col_watched": "視聴時間",
+            "watching_for": "{time}視聴中",
             "live": "ライブ",
             "offline": "オフライン",
             "no_channels": "登録されたチャンネルがありません。設定 > ポイントで追加してください。",
@@ -519,7 +538,7 @@
             "watch_slots": "同時に視聴するチャンネル数",
             "watch_slots_one": "1: ドロップまたは待機視聴",
             "watch_slots_two": "2: ドロップと並行して待機視聴",
-            "watch_slots_help": "2 にすると、ドロップのマイニング中も待機視聴が動き、ドロップのチャンネルとは別にリストのチャンネルを 1 つ視聴します。2 つ目の枠は、ドロップが使えず配信に、TDM がマイニングしていて獲得できるドロップが残っているゲームのキャンペーンが表示されていないリストのチャンネルだけを使うため、ドロップのマイニングは自分のチャンネルを保ちます。動画の通信量は 2 倍になります。まだライブでテストしていません。",
+            "watch_slots_help": "2 にすると、ドロップのマイニング中も待機視聴が動き、ドロップのチャンネルとは別にリストのチャンネルを 1 つ視聴します。2 つ目の枠は、ドロップが使えず配信に、TDM がマイニングしていて獲得できるドロップが残っているゲームのキャンペーンが表示されていないリストのチャンネルだけを使うため、ドロップのマイニングは自分のチャンネルを保ちます。マイニングできるものがないときは、リストのチャンネルを 2 つ同時に視聴します。動画の通信量は 2 倍になります。まだライブでテストしていません。",
             "side_watching": "視聴中 (2 つ目の枠)",
             "side_idle_status": "有効ですが、2 つ目の枠は何も視聴していません: {reasons}",
             "side_reason_count": "{reason}: {count}",
@@ -720,7 +739,8 @@
             "side_stopped": "2 つ目の枠は {channel} の視聴を終了しました ({reason})",
             "side_idle": "2 つ目の枠は何も視聴していません: リストのチャンネル {count} 件 ({reasons})",
             "side_idle_none_live": "2 つ目の枠は何も視聴していません: リストのチャンネルはどれも配信していません",
-            "side_again": "2 つ目の枠は再び {channel} を視聴しています"
+            "side_again": "2 つ目の枠は再び {channel} を視聴しています",
+            "watch_unpaid": "{channel} を {minutes} 分視聴しましたが、Twitch から視聴ポイントが付与されていません"
         }
     }
 }

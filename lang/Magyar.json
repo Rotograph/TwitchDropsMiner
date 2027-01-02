@@ -146,7 +146,10 @@
             "show_preview": "Bélyegkép megjelenítése",
             "hide_preview": "Bélyegkép elrejtése",
             "preview_off": "A bélyegkép ki van kapcsolva",
-            "preview_help": "Twitch-bélyegképeket tölt be, és további sávszélességet használ. Minden oldalbetöltéskor kikapcsolva."
+            "preview_help": "Twitch-bélyegképeket tölt be, és további sávszélességet használ. Minden oldalbetöltéskor kikapcsolva.",
+            "manual_excluded": "Kizárt játék megtekintése egyszer",
+            "manual_watch": "Megtekintés",
+            "manual_unavailable": "A csatorna nem érhető el. Ellenőrizd a bányászati időszakot és a szüneteltetést, majd próbáld újra."
         },
         "settings": {
             "general": {
@@ -166,9 +169,9 @@
             "clear_all_cache_help": "Törli a helyi kampány-, csatorna- és származtatott bányászállapotot; megtartja a bejelentkezést és a beállításokat, majd újratölti az adatokat a Twitchről.",
             "games_to_watch": "Bányászati lista",
             "games_help": "Válassza ki a nézendő játékokat. A sorrend számít - húzással módosítható a prioritás (felül = legmagasabb).",
-            "priority_list_only": "Csak a prioritási lista (csak a kiválasztott játékok gyűjtése)",
+            "priority_list_only": "Csak a prioritási lista",
             "excluded_games": "Kizárt játékok",
-            "excluded_games_help": "Adjon meg soronként egy teljes játéknevet. Ha a „Csak a prioritási lista” ki van kapcsolva, ezeket a játékokat a program nem bányássza automatikusan. A bányászati listán szereplő játékokat továbbra is bányássza.",
+            "excluded_games_help": "Adjon meg soronként egy teljes játéknevet. A program automatikusan kihagyja ezeket a játékokat, kivéve ha szerepelnek a bányászati listán.",
             "priority_list_only_save_error": "Nem sikerült menteni a játékprioritás beállítását. Próbálja újra.",
             "search_games": "Játékok keresése...",
             "add_game": "Játék hozzáadása",
@@ -224,6 +227,11 @@
             "allow_unlinked_campaigns": "A nem összekapcsoltként jelzett kampányok bányászatának engedélyezése",
             "allow_unlinked_campaigns_warning": "Figyelem: Ez csak a TDM fiók-összekapcsolási ellenőrzését kerüli meg. Nem kapcsol össze fiókokat, és nem garantál Twitch-előrehaladást, igénylést vagy játékon belüli jutalmakat. A TDM becsült perceket jeleníthet meg. Ellenőrizd a Twitch Drops-készletedet, és kapcsold össze a megfelelő játékfiókot a jutalmak átvételéhez.",
             "allow_unlinked_campaigns_save_error": "Nem sikerült menteni a fiók-összekapcsolási bányászati beállítást. Próbáld újra.",
+            "preferred_channels": "Előnyben részesített csatornák",
+            "preferred_channels_help": "Adj meg legfeljebb 20 Twitch-felhasználónevet, soronként egyet. Azonos prioritás és jutalmak esetén az első elérhető csatorna nyer.",
+            "preferred_channels_invalid": "Legfeljebb 20 Twitch-felhasználónevet adj meg, egyenként legfeljebb 25 karakterrel. Csak A–Z betűket, számokat és aláhúzást használj.",
+            "preferred_stream_tags": "Előnyben részesített nyelvek vagy címkék",
+            "preferred_stream_tags_help": "Soronként egy nyelvkódot vagy címkét adj meg, például hu, Magyar vagy MMORPG. Először a csatornák sorrendje dönt, utána bármelyik egyezés előnyt élvez.",
             "prefer_followed_channels": "Követett csatornák előnyben",
             "prefer_followed_channels_help": "Azonos prioritás és azonos dropok esetén a Twitchen követett élő csatornák kerülnek előre.",
             "prefer_followed_channels_save_error": "Nem sikerült menteni a követett csatornák beállítását. Próbáld újra.",
@@ -291,6 +299,9 @@
                 "test_connection": "Kapcsolat tesztelése"
             },
             "reward_priority_title": "Jutalomtípusok",
+            "cross_game_rewards_title": "Jutalmak a bányászati listán kívül",
+            "cross_game_rewards_help": "A „Csak a prioritási lista” bekapcsolásakor a program a listán lévő játékok után gyűjti ezeket az engedélyezett típusokat. A kizárások és a fiók összekapcsolásának feltételei továbbra is érvényesek.",
+            "cross_game_rewards_error": "Nem sikerült menteni a listán kívüli jutalmakat. Próbáld újra.",
             "reward_priority_enable": "Jutalomtípusok előnyben részesítése ebben a sorrendben",
             "reward_priority_rank": "{type} helye",
             "reward_priority_not_mined": "Nincs bányászva",
@@ -380,6 +391,10 @@
             "skipped_drops": "{count} kihagyva",
             "ignored_keyword_reason": "Figyelmen kívül hagyva e kulcsszó miatt: {keyword}",
             "ignored_precondition_reason": "Figyelmen kívül hagyva, mert ettől függ: {drop}",
+            "ignored_campaign_reason": "Kihagyva, mert ezt a kampányt figyelmen kívül hagytad",
+            "ignore_campaign": "Kampány kihagyása",
+            "unignore_campaign": "Kampány bányászása",
+            "ignore_campaign_error": "Nem sikerült frissíteni a kihagyott kampányt. Próbáld újra.",
             "skipped_branch_reason": "Kihagyva, mert egyetlen megszerezhető jutalom sem függ ettől a droptól.",
             "reward_grants": "Megszerzések száma: {count}",
             "filters": {
@@ -405,7 +420,9 @@
             "add_game_error": "A bányászati lista nem menthető. Próbáld újra.",
             "link_account": "Fiók összekapcsolása",
             "card_view": "Kártyanézet",
-            "list_view": "Listanézet"
+            "list_view": "Listanézet",
+            "group_by_game": "Csoportosítás játék szerint",
+            "group_campaigns": "{count} kampány"
         },
         "history": {
             "title": "Dropelőzmények",
@@ -493,6 +510,8 @@
             "col_live": "Állapot",
             "col_balance": "Egyenleg",
             "col_last_gain": "Utolsó nyeremény",
+            "col_watched": "Nézési idő",
+            "watching_for": "Nézés ideje: {time}",
             "live": "Élő",
             "offline": "Offline",
             "no_channels": "Nincs csatorna a listán. Csatornákat itt adhatsz hozzá: Beállítások > Pontok.",
@@ -519,7 +538,7 @@
             "watch_slots": "Egyszerre nézett csatornák",
             "watch_slots_one": "Egy: dropok vagy passzív nézés",
             "watch_slots_two": "Kettő: passzív nézés a dropok mellett",
-            "watch_slots_help": "Kettővel a passzív nézés drop bányászása közben is fut: egy listás csatornát néz a drop csatornája mellett. A második hely csak olyan listás csatornákat használ, amelyeket a dropok nem tudnak használni, és amelyek streamje nem listáz egyetlen olyan kampányt sem, amely a TDM által bányászott, még megszerezhető dropokkal rendelkező játékhoz tartozik, így a drop bányászása megtartja a csatornáját. Ez megduplázza a videóforgalmat. Élőben még nincs kipróbálva.",
+            "watch_slots_help": "Kettővel a passzív nézés drop bányászása közben is fut: egy listás csatornát néz a drop csatornája mellett. A második hely csak olyan listás csatornákat használ, amelyeket a dropok nem tudnak használni, és amelyek streamje nem listáz egyetlen olyan kampányt sem, amely a TDM által bányászott, még megszerezhető dropokkal rendelkező játékhoz tartozik, így a drop bányászása megtartja a csatornáját. Ha semmit sem lehet bányászni, egyszerre két listás csatornát néz. Ez megduplázza a videóforgalmat. Élőben még nincs kipróbálva.",
             "side_watching": "Nézve (második hely)",
             "side_idle_status": "Aktív, de a második hely nem néz semmit: {reasons}",
             "side_reason_count": "{count} {reason}",
@@ -720,7 +739,8 @@
             "side_stopped": "A második hely abbahagyta {channel} nézését ({reason})",
             "side_idle": "A második hely nem néz semmit: {count} listázott csatorna ({reasons})",
             "side_idle_none_live": "A második hely nem néz semmit: egy listázott csatorna sem élő",
-            "side_again": "A második hely újra nézi: {channel}"
+            "side_again": "A második hely újra nézi: {channel}",
+            "watch_unpaid": "A Twitch nem adott nézési pontot itt: {channel}, {minutes} perc nézés alatt"
         }
     }
 }
