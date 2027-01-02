@@ -19,11 +19,10 @@ with Python, third-party hosting, and services operated for other users are not 
 ![Twitch Drops Miner web dashboard in light and dark mode](./screenshot.png)
 
 - Choose and prioritize games, or let TDM discover available campaigns.
-- With an image built from the latest source,
-  [show current drop progress on another dashboard](docs/usage.md#show-mining-progress-on-another-dashboard).
+- [Show current drop progress on another dashboard](docs/usage.md#show-mining-progress-on-another-dashboard).
 - [Mine other eligible games as fallback](docs/usage.md#choose-games-and-priorities)
   and exclude games by name. Games in your Mining list always take priority.
-  Source builds let you [watch an excluded game once](docs/usage.md#channels-and-manual-selection).
+  You can [watch an excluded game once](docs/usage.md#channels-and-manual-selection).
 - [Reorder the wanted queue on Main](docs/usage.md#change-the-queue-order-temporarily)
   until restart, without changing your saved Mining list. Channel selection follows
   this order among campaigns the channel can earn. In v2.5.0, queue rows also show
@@ -32,19 +31,19 @@ with Python, third-party hosting, and services operated for other users are not 
 - Track campaigns and rewards, and ignore drops you do not want. If Twitch cannot
   refresh the inventory, TDM keeps the last complete list and retries automatically.
   If a claim reply is unreadable, TDM checks fresh inventory before retrying the claim.
-- In images with this feature, keep the default automatic claiming or
+- Keep the default automatic claiming or
   [choose when to claim drops yourself](docs/usage.md#choose-when-to-claim-drops).
   If Twitch refuses a claim after an inventory refresh, TDM moves on to other eligible drops.
 - Starting in v2.7.0, track [watch-based Open Reward Campaigns](docs/troubleshooting.md#no-campaigns-or-no-progress)
-  and see how many times you have earned a repeat reward. Builds with artwork fallback
-  show a reward banner or campaign image when the thumbnail is missing. Builds with
-  game-specific rewards follow Twitch's streamer restrictions within the 199-channel limit.
+  and see how many times you have earned a repeat reward. A reward banner or campaign
+  image can replace a missing thumbnail. From v2.10.0, game-specific campaigns
+  follow Twitch's streamer restrictions within the 199-channel limit.
 - Skip channels while Twitch reports an active ban, including temporary bans.
 - [Rank channels and prefer languages or tags](docs/usage.md#channel-preferences)
   when streams offer the same drops. Streams with missing tags stay eligible.
   You can also prefer [followed channels](docs/usage.md#prefer-channels-you-follow) or
   [smaller streams](docs/usage.md#prefer-small-streamers).
-- In source builds, [watch channels you list](docs/usage.md#watch-your-own-channels-while-idle)
+- [Watch channels you list](docs/usage.md#watch-your-own-channels-while-idle)
   while no drop can be mined. This is off by default and skips confirmed bans.
   Twitch may still credit drops for excluded games, and your automatic claiming
   settings apply.
@@ -59,7 +58,7 @@ with Python, third-party hosting, and services operated for other users are not 
   History keeps claims even when Twitch omits a reward name.
   Discord claim alerts include reward artwork when available. Refreshing inventory
   does not repeat alerts for regular drops already claimed in the same session.
-  Images built from the latest source can send Discord alerts to
+  You can send Discord alerts to
   [an existing forum thread](docs/notifications.md#discord-webhook-setup).
 - Manage everything from a web dashboard with optional password protection.
 - Set daily [mining hours](docs/usage.md#mining-hours) in the miner’s local timezone.
@@ -85,7 +84,7 @@ updates at most once per minute. It does not play video or audio. The header ada
 longer translations, grouping account controls and navigation on smaller screens.
 Hover over shortened account or renewal text to read it in full. This dashboard change
 is included in the published releases.
-In source builds, select the **Now Watching** channel name to open it on Twitch in a new tab.
+Select the **Now Watching** channel name to open it on Twitch in a new tab.
 On reconnect, the dashboard refreshes both channels and inventory, removing entries
 that disappeared while you were offline. If an inventory update stops partway through,
 the dashboard keeps the campaigns already loaded. Viewer counts update together every
@@ -93,7 +92,7 @@ few seconds. Late claims no longer replace the drop you are watching.
 
 Inventory has expandable campaigns, card/list view buttons and **Add to mining list** for linked games
 not yet selected. Enabling the unlinked-campaign override also offers it on unlinked cards.
-In source builds, [**Group by game**](docs/usage.md#inventory-and-the-wanted-queue)
+[**Group by game**](docs/usage.md#inventory-and-the-wanted-queue)
 combines a game's campaigns into one card and remembers your choice independently of card/list view.
 [**Ignore campaign**](docs/usage.md#ignore-a-single-campaign) lets you skip or restore one campaign
 even while paused. Your claim settings still apply.
@@ -149,13 +148,13 @@ images.
 Pull and start the published image:
 
 ```bash
-docker pull rangermix/twitch-drops-miner:2.9.3
+docker pull rangermix/twitch-drops-miner:2.10.0
 docker run -d \
   --name twitch-drops-miner --init --stop-timeout 30 --shm-size 256m \
   -p 8080:8080 -e TZ=Australia/Sydney \
   -v "${PWD}/data:/app/data" \
   --restart unless-stopped \
-  rangermix/twitch-drops-miner:2.9.3
+  rangermix/twitch-drops-miner:2.10.0
 ```
 
 ### Docker Compose
@@ -166,7 +165,7 @@ inside it. Set `TZ` to your home internet connection's timezone:
 ```yaml
 services:
   twitch-drops-miner:
-    image: rangermix/twitch-drops-miner:2.9.3
+    image: rangermix/twitch-drops-miner:2.10.0
     container_name: twitch-drops-miner
     init: true
     stop_grace_period: 30s
@@ -351,8 +350,8 @@ GitHub credits pull request authors here after their changes are merged.
 them into a preferred order; earlier reward deadlines break ties. Position fields also
 support keyboard editing; Tab moves normally while changes save, and settings updates
 keep your chosen reward or game control focused.
-You can also mine chat badges, emotes and other rewards outside your Mining list
-while keeping game rewards limited to selected games. See [Reward types](docs/usage.md#reward-types).
+You can also [mine badges, emotes and other rewards outside your list](docs/usage.md#reward-types).
+Twitch may credit other drops from the same stream.
 
 The sign-in page also offers an advanced existing-session token option. See the
 [authentication guide](docs/authentication.md) for clipboard controls and recovery.

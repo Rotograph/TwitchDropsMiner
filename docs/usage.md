@@ -26,7 +26,7 @@ If your saved language is unavailable after an update, TDM starts in English.
 ## Show mining progress on another dashboard
 
 `GET /api/status` returns the miner's status as JSON for dashboard widgets and scripts.
-Images built from the latest source include `current_drop` for the watched channel.
+Starting in v2.10.0, the response includes `current_drop` for the watched channel.
 This field is `null` when mining is paused, outside mining hours, or when the channel
 cannot earn the displayed drop. After a channel switch, claim, stream restart or
 inventory refresh, it can stay `null` until the next progress update, usually about
@@ -113,7 +113,7 @@ If saving fails, TDM restores the last saved list unless you have started anothe
 
 Games in your Mining list still take priority, even if you also exclude them.
 Other excluded games stay out of automatic selection. You can
-[watch an excluded game once](#channels-and-manual-selection) in a source build.
+[watch an excluded game once](#channels-and-manual-selection).
 
 ## Reward types
 
@@ -158,7 +158,7 @@ simultaneously; this setting selects the preferred channel and campaign.
 TDM chooses among live channels that can earn your selected rewards. Game priorities,
 campaign participation, and channel eligibility all affect the choice.
 
-In source builds, select the channel name in **Now Watching** to open Twitch in a
+Select the channel name in **Now Watching** to open Twitch in a
 new tab. Watching with the same account while TDM runs can disrupt drop progress.
 **Show thumbnail** remains off until you turn it on.
 
@@ -168,7 +168,7 @@ If the channel becomes unavailable, TDM tries another eligible channel for that 
 Use **Return to Auto Mode** to resume normal game priorities. Manual mode also ends
 when its game has no remaining eligible drops or no suitable channel is available.
 
-In source builds, with **Priority list only** off, **Main → Channels → Watch an
+With **Priority list only** off, **Main → Channels → Watch an
 excluded game once** lists excluded games with an eligible reward available now.
 Choose a game to look up channels, then choose a channel and select **Watch**.
 This also works when the automatic queue is empty. Neither saved list changes.
@@ -221,7 +221,7 @@ Viewer counts alone do not interrupt the current stream.
 
 ### Watch your own channels while idle
 
-In builds from the latest source, **Settings → Mining → Idle watching** lets you list
+Starting in v2.10.0, **Settings → Mining → Idle watching** lets you list
 up to 20 Twitch channel names, one per line, highest priority first. An empty list
 turns idle watching off by default. Changes save when you leave the box.
 
@@ -242,8 +242,7 @@ be watched, for example a subscriber-only stream, is skipped for up to 15 minute
 
 ### Join chat while idle watching
 
-This option requires a build from source until the next release. Set up **Idle
-watching**, then open **Settings → Mining → Advanced** and turn on **Join chat
+Set up **Idle watching**, then open **Settings → Mining → Advanced** and turn on **Join chat
 while idle watching**. Advanced starts collapsed. Joining chat is off by default.
 
 TDM opens one extra connection to Twitch chat for the current idle channel.
@@ -257,7 +256,7 @@ The setting stays saved if you change accounts.
 
 ### Join raids while idle watching
 
-In builds from source, set up **Idle watching**, then open **Settings → Mining →
+Set up **Idle watching**, then open **Settings → Mining →
 Advanced** and enable **Join raids while idle watching**. This is off by default.
 When the current idle streamer starts a raid, TDM joins it with your account.
 Others may see you participate. TDM does not follow the destination channel,
@@ -274,7 +273,7 @@ raid after a lost reply, even after restarting.
 
 ### Automatic channel point predictions
 
-With a build from source, set up **Idle watching** and open **Settings → Mining →
+Set up **Idle watching** and open **Settings → Mining →
 Advanced**. **Predict automatically on this account** starts off. Predictions may be
 public. **You can lose the points you spend.** The limits apply to each prediction,
 so the total spent over several predictions can exceed your limit.
@@ -327,7 +326,7 @@ actions beside the dates; open campaigns stay open while progress updates arrive
 column stacks its own cards, so opening a card only moves the cards below it. On
 phone-width screens game and campaign names can use two lines.
 
-In source builds, select **Group by game** beside the layout buttons to combine a
+Select **Group by game** beside the layout buttons to combine a
 game's matching campaigns into one card. This setting is off by default. Inventory
 remembers your choice. Games stay in the order of their first matching campaign.
 A single matching campaign keeps its usual card.
@@ -454,7 +453,7 @@ progress to an ignored reward while another reward advances.
 
 ## Ignore a single campaign
 
-In source builds, choose **Ignore campaign** under the dates of an active or
+Choose **Ignore campaign** under the dates of an active or
 upcoming campaign in **Inventory**. If you group by game, expand the game first.
 TDM stops targeting the campaign and keeps mining other campaigns for that game.
 Use **Mine this campaign** on the same card to undo your choice. The card stays

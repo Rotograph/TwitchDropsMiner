@@ -201,7 +201,7 @@ Inventory, unless Twitch still reports progress on it that can be earned now. A 
 can no longer be finished before the campaign ends stays unmineable and is not shown as
 claimed. Subscription goals are not mined. Compare progress with Twitch inventory.
 
-Builds with game-specific support also mine Open Reward Campaigns that belong to one game,
+Starting in v2.10.0, TDM also mines Open Reward Campaigns that belong to one game,
 such as the Minecraft rewards. Add the game to **Settings → Games → Mining list** and keep
 **Other reward** ticked. There are two kinds:
 

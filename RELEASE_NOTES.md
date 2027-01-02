@@ -1,3 +1,62 @@
+# Release Notes - v2.10.0
+
+### Choose what to watch
+
+- Exclude games from automatic selection. Games on your Mining list still take
+  priority. With **Priority list only** off, you can watch an excluded game
+  once from **Main → Channels** without editing either list.
+- With **Priority list only** on, you can now earn chat badges, emotes or other
+  rewards from unlisted games. Pick the types you want in **Settings → Mining**.
+  Listed games come first, and excluded games stay excluded.
+- Rank preferred streamers and enter preferred languages or tags. These
+  preferences break ties between channels that can earn the same drops.
+- TDM now supports game-specific Open Reward Campaigns, including rewards
+  that require watching a particular streamer.
+
+### Inventory and dashboard
+
+- **Group by game** puts matching campaigns on one card. **Ignore campaign**
+  skips a single campaign. You can restore it from the same card. TDM remembers
+  the last 500 ignored campaigns. Earned drops remain available to claim.
+- Select the channel name in **Now Watching** to open Twitch. The dashboard
+  also updates viewer counts and inventory with less work on busy pages.
+- Dashboard widgets can read `current_drop` from `GET /api/status`. Progress
+  can include estimates. The field is `null` when no current drop is available.
+- Custom Socket.IO dashboards should handle `inventory_batch_update` for
+  inventory refreshes and `channel_viewers` for batched viewer counts.
+- Send Discord notifications to an existing forum post by adding
+  `?thread_id=THREAD_ID` to the webhook URL. Keep the full URL private.
+
+### Optional idle watching
+
+Enter up to 20 channels in **Settings → Mining → Idle watching**. TDM tries
+them in order when there are no eligible Drops to mine. An empty list keeps
+this off. Idle watching stops for Drops, pauses and the end of mining hours.
+
+**Advanced** starts collapsed. Each option below starts off.
+
+- Join chat without posting messages, or join raids without switching to
+  the destination. Other viewers may see you. Both settings stay saved
+  across sign-ins.
+- Enable automatic predictions for the current account. Choose the outcome
+  with the most voters or points, a percentage of your balance and a limit
+  per prediction. **Predictions can be public and you can lose points.**
+  The limit applies separately to each prediction. Avoid betting manually
+  at the same time.
+
+Idle watching does not claim channel point bonuses or post watch streaks.
+See the [idle watching guide](https://github.com/rangermix/TwitchDropsMiner/wiki/Using-TDM#watch-your-own-channels-while-idle).
+
+### Updating
+
+The Docker image now includes precompiled Python files for startup and
+health checks. Follow the [Docker update guide](https://github.com/rangermix/TwitchDropsMiner/wiki/Installation)
+and keep your existing data mount. Keep `data/idle-actions.sqlite3` across
+restarts so TDM can recognize previous raid and prediction attempts.
+If you use the desktop helper, download the matching v2.10.0 archive below.
+If you use a proxy, review [sign-in and renewal routing](https://github.com/rangermix/TwitchDropsMiner/wiki/Authentication#proxy-routing).
+The sign-in browser does not inherit the proxy saved in TDM.
+
 # Release Notes - v2.9.3
 
 ### Claims and campaign selection
