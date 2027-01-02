@@ -546,6 +546,7 @@
             "side_reason_offline": "offline",
             "side_reason_banned": "zabanováno",
             "side_reason_drop_channel": "sledováno pro dropy",
+            "side_reason_badge": "pozastaveno, dokud se vyvíjí odznak",
             "side_reason_drops_usable": "použitelné pro dropy",
             "side_reason_campaign": "s kampaní pro hru, kterou TDM těží",
             "side_reason_check_failed": "kontrola dropů selhala",

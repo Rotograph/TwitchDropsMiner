@@ -99,6 +99,26 @@ query RewardCampaignHints {
 }
 """
 
+# Evolving badges (Pokemon) share a track, and Twitch counts only the lane equipped on it. Both
+# fields are accepted only under viewerRewardDropCampaignsInProgress (live probe).
+REWARD_LANES_QUERY = """
+query RewardCampaignLanes {
+    currentUser {
+        inventory {
+            viewerRewardDropCampaignsInProgress {
+                rewardGroups { id track lane }
+            }
+        }
+    }
+}
+"""
+
+REWARD_SELECTIONS_QUERY = """
+query RewardTrackSelections($tracks: [ID!]!) {
+    trackSelections(tracks: $tracks) { track lane }
+}
+"""
+
 # After the final grant Twitch drops a campaign from viewerRewardDropCampaignsInProgress and
 # lists it here with status COMPLETED (live probe; no other status seen). Its own query, like
 # the hints, so a rejection only loses this list.
@@ -173,6 +193,17 @@ GQL_OPERATIONS: dict[str, GQLOperation] = {
         variables={
             "input": {
                 "dropInstanceID": ...,  # drop claim_id
+            },
+        },
+    ),
+    # equips an evolving badge, as Swap in the Drops panel below chat does
+    "SetTrackSelection": GQLOperation(
+        "SetProgressionTrackSelection",
+        "adb060ddf31d31f41108a91965d0b79316b536645f9b3df337240d6d8bcef4ac",
+        variables={
+            "input": {
+                "track": ...,  # track ID shared by the badges that evolve
+                "lane": ...,  # lane ID of the badge to equip
             },
         },
     ),

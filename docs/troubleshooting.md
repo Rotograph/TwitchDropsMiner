@@ -180,13 +180,17 @@ track you want on Twitch first. Add that category to **Settings → Games → Mi
 and keep **Other reward** ticked in **Settings → Mining → Reward types**, which covers
 the GTA DVD Chest. Twitch only reports whether a reward is a badge (such as Pokemon's
 Pikachu badge) once the campaign has progress, so until then its rewards count as
-**Other reward**. For badge campaigns keep both **Other reward** and **Chat badge** ticked.
-Twitch's announcement of the Pokemon chat badges says an evolution progresses only once the
-earlier badge is equipped in the Drops panel below chat; TDM cannot see or change that. A
+**Other reward**. TDM picks a channel with Drops enabled first, because an evolving badge gets no
+minutes on one without. It uses other channels in the category only when there is none, or when
+you click one yourself. For badge campaigns keep both **Other reward** and **Chat badge** ticked.
+A Pokemon badge evolves only while its line is equipped with **Swap** in the Drops panel below
+chat, one line at a time. While TDM mines such a badge, it equips the line itself. It keeps a
+line you equipped until that line is done for the day or gets no credit for 15 minutes; then it
+takes the campaign that ends first. If Twitch refuses, TDM tries again after the next inventory reload. A
 goal Twitch does not credit in two attempts of 15 minutes is paused for up to 6 hours and
 then tried again. Watching Twitch yourself on the same account while TDM mines can pause a
-goal the same way. After equipping a badge, use **Clear All Cache** or restart TDM to try
-it at once.
+goal the same way. With two channels watched at a time, TDM pauses the second one while a badge
+evolves, because Twitch then credits few of the minutes.
 
 For regular drops, TDM pauses a drop if local estimates reach the 15-minute limit
 twice less than six hours apart and the inventory still shows the same progress.
@@ -199,7 +203,9 @@ Daily goals wait in Inventory until Twitch opens the next window. Once Twitch li
 campaign as completed, after its last grant, TDM stops mining it and leaves it out of
 Inventory, unless Twitch still reports progress on it that can be earned now. A goal that
 can no longer be finished before the campaign ends stays unmineable and is not shown as
-claimed. Subscription goals are not mined. Compare progress with Twitch inventory.
+claimed. Subscription goals are not mined. A reward you first have to buy, such as a Pokemon
+Great Ball ("Buy a sub to earn a Great Ball"), is not shown or mined until Twitch lists it as
+in progress on your account. Compare progress with Twitch inventory.
 
 Starting in v2.10.0, TDM also mines Open Reward Campaigns that belong to one game,
 such as the Minecraft rewards. Add the game to **Settings → Games → Mining list** and keep

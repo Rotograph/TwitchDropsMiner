@@ -546,6 +546,7 @@
             "side_reason_offline": "offline",
             "side_reason_banned": "verbannen",
             "side_reason_drop_channel": "bekeken voor drops",
+            "side_reason_badge": "gepauzeerd terwijl een badge evolueert",
             "side_reason_drops_usable": "bruikbaar voor drops",
             "side_reason_campaign": "met een campagne voor een game die TDM minet",
             "side_reason_check_failed": "dropscontrole mislukt",

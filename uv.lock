@@ -1243,7 +1243,7 @@ wheels = [
 
 [[package]]
 name = "twitch-drops-miner"
-version = "2.10.0+fork.1"
+version = "2.10.0+fork.5"
 source = { editable = "." }
 dependencies = [
     { name = "aiohttp" },

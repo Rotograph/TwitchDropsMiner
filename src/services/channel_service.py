@@ -135,11 +135,12 @@ class ChannelService:
             return key
         return (self._manual_rank(channel, order), *key)
 
-    def get_selection_priority(self, channel: Channel) -> tuple[tuple[float, ...], bool, int]:
+    def get_selection_priority(self, channel: Channel) -> tuple[tuple[float, ...], bool, int, bool]:
         """Mining priority, then ACL channels, then channels that progress more wanted campaigns.
 
-        In a game with a reward and a regular campaign, a channel without the drops flag
-        progresses only the reward campaign, so a drops-enabled channel goes first.
+        In a game with a reward campaign a drops-enabled channel goes first: without the flag
+        regular campaigns do not progress, and an evolving badge gets no minutes.
+        A hand-picked channel is not outranked for that alone.
         """
         wanted = set(self._twitch.wanted_games)
         earnable = [
@@ -148,12 +149,12 @@ class ChannelService:
         ]
         # Only a reward campaign makes flagless channels watchable, so other games keep
         # their viewer order.
-        progressable = (
-            sum(campaign.can_progress_on(channel) for campaign in earnable)
-            if any(isinstance(campaign, RewardCampaign) for campaign in earnable)
-            else 0
+        rewards = any(isinstance(campaign, RewardCampaign) for campaign in earnable)
+        progressable = sum(campaign.can_progress_on(channel) for campaign in earnable) if rewards else 0
+        return (
+            self.get_mining_priority(channel), not self._ranks_as_acl(channel), -progressable,
+            rewards and not channel.drops_enabled and channel.id != self.picked_channel_id,
         )
-        return (self.get_mining_priority(channel), not self._ranks_as_acl(channel), -progressable)
 
     def _ranks_as_acl(self, channel: Channel) -> bool:
         """A live channel that only a reward names goes first only while it can earn that reward."""
@@ -191,7 +192,7 @@ class ChannelService:
         rank = self._preference_key()
         if rank is None:
             return
-        by_priority: dict[tuple[tuple[float, ...], bool, int], list[int]] = defaultdict(list)
+        by_priority: dict[tuple[tuple[float, ...], bool, int, bool], list[int]] = defaultdict(list)
         for index, channel in enumerate(channels):
             if channel.online and not channel.banned:
                 by_priority[self.get_selection_priority(channel)].append(index)

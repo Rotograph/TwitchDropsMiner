@@ -464,7 +464,9 @@ that starts mid-stream can go unnoticed for up to 15 minutes, or longer while th
 check keeps failing, because the last answer is kept; while the first check has
 no answer, or failed, the channel is not used, and a failed check is retried after 2
 minutes). Drop mining keeps its channel, and the second watch is designed
-not to take drop progress (the drops checks above); a live run has not confirmed that yet. While drop
+not to take drop progress (the drops checks above). Evolving badges, such as Pokemon's, are the
+known exception: Twitch credits few of their minutes while a second channel is watched. So TDM pauses the second watch while the drop
+channel earns such a badge, and starts it again afterwards. While drop
 mining reloads its channel list (hourly), the second watch pauses and continues after
 it; with 2 slots TDM tracks fewer drop channels, so the listed channels and their
 events still fit. The **Points** tab marks that channel
@@ -484,7 +486,8 @@ every channel, Twitch may have stopped counting the watch, you may be watching o
 
 While the second slot watches nothing, the status line of the **Points** tab reads
 **Active, but the second slot watches nothing** and counts the listed channels per reason:
-outside mining hours, offline, banned, watched for drops, usable by drops,
+outside mining hours, offline, banned, watched for drops, paused while a badge evolves,
+usable by drops,
 with a campaign for a game TDM mines, drops check failed, not checked yet, and visited or
 at their points limit. When no listed channel is live it says so instead. The channel points log gets
 one line when that picture changes ("Second slot watches nothing: 3 listed channels (...)"),

@@ -546,6 +546,7 @@
             "side_reason_offline": "offline",
             "side_reason_banned": "bannato",
             "side_reason_drop_channel": "guardato per i drop",
+            "side_reason_badge": "in pausa mentre un badge si evolve",
             "side_reason_drops_usable": "utilizzabile per i drop",
             "side_reason_campaign": "con una campagna per un gioco che TDM mina",
             "side_reason_check_failed": "controllo drop non riuscito",

@@ -546,6 +546,7 @@
             "side_reason_offline": "オフライン",
             "side_reason_banned": "BAN 中",
             "side_reason_drop_channel": "ドロップ用に視聴中",
+            "side_reason_badge": "バッジの進化中は一時停止",
             "side_reason_drops_usable": "ドロップで使用可能",
             "side_reason_campaign": "TDMがマイニングするゲームのキャンペーンあり",
             "side_reason_check_failed": "ドロップの確認に失敗",

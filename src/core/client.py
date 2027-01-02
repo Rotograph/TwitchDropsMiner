@@ -958,11 +958,11 @@ class Twitch:
                             (
                                 reward_channels if isinstance(campaign, RewardCampaign) else acl_channels
                             ).update(campaign.allowed_channels)
-                        elif isinstance(campaign, RewardCampaign) and campaign.sitewide:
-                            flagless.add(campaign.game)
                         else:
-                            # Regular and game-specific reward campaigns need drops enabled.
+                            # Only a sitewide reward campaign may do without drops enabled.
                             no_acl.add(campaign.game)
+                            if isinstance(campaign, RewardCampaign) and campaign.sitewide:
+                                flagless.add(campaign.game)
                 # A set keeps the first of equal channels: a regular campaign's one assumes drops.
                 acl_channels.update(reward_channels)
                 # remove all ACL channels that already exist from the other set
@@ -982,8 +982,8 @@ class Twitch:
                     # add a list of live channels with drops enabled
                     self._merge_live_channels(new_channels, found)
                 for game in flagless:
-                    # Sitewide reward campaigns progress on any live channel in the category. Added
-                    # after the lookup above, so a drops-enabled Channel is kept (set.update
+                    # The fallback for sitewide reward campaigns: any live channel in the category.
+                    # Added after the lookup above, so a drops-enabled Channel is kept (set.update
                     # leaves an equal existing element in place).
                     new_channels.update(await self._discover_game_channels(game, drops_enabled=False))
                 # Optional: followed channels outside each game's top directory results.

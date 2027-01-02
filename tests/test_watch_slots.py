@@ -623,6 +623,7 @@ def real_side_service(table, monkeypatch):
     svc, tw = run_service(idle=[f"c{cid}" for cid in table], gql=AsyncMock(side_effect=drops_answers(table)))
     tw.settings.watch_slots, tw._changing_auth, tw._state = 2, False, State.CHANNEL_SWITCH
     tw._campaigns = {}
+    tw._inventory_service = SimpleNamespace(evolves_badge=lambda channel: False)
     tw._watching = fake(9, 90, login="drop")
     return svc, tw
 
@@ -1210,6 +1211,31 @@ async def test_switching_modes_keeps_events_and_chat():
     assert svc._chat.leave.call_count == 0 and svc.events.clear.call_count == 0
     await stopped(svc)
     assert svc._chat.leave.call_count == 1 and svc.events.clear.call_count == 1
+
+
+@pytest.mark.asyncio
+async def test_the_second_slot_pauses_only_while_the_drop_channel_evolves_a_badge(caplog):
+    a, drop = chan(1, "a"), chan(9, "d", drops=True)
+    svc, tw = reason_service([a], drop=drop)
+    evolves = tw._inventory_service.evolves_badge
+    with caplog.at_level(logging.INFO, logger="TwitchDrops"):
+        svc.enter(side=True)
+        await settle()
+        assert svc.side_channel is a
+        evolves.return_value = True
+        await settle()
+        assert svc.side_channel is None and svc._side_task is None and svc.side_idle == {"badge": 1}
+        assert all(c.args == (drop,) for c in evolves.call_args_list)
+        polls = a.send_watch.await_count
+        await settle()
+        assert a.send_watch.await_count == polls
+        evolves.return_value = False
+        await settle()
+        assert svc.side_channel is a and a.send_watch.await_count > polls
+    assert "Second slot stopped watching A: badge" in caplog.text
+    assert tw._watching is drop and svc.active
+    await stopped(svc)
+
 
 
 # --- why the second slot watches nothing ---

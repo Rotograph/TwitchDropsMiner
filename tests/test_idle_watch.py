@@ -247,6 +247,7 @@ def loop_service(live, *, mining=True, idle=("c1",)):
     tw.watch = MagicMock(side_effect=lambda c, update_status=True: setattr(tw, "_watching", c))
     tw.stop_watching = MagicMock()
     tw.can_watch = MagicMock(return_value=False)
+    tw._inventory_service = SimpleNamespace(evolves_badge=MagicMock(return_value=False))
     tw.change_state = MagicMock()
     tw.gui.status = MagicMock()
     tw.gui.clear_drop = MagicMock()

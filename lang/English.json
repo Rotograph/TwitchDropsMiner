@@ -546,6 +546,7 @@
             "side_reason_offline": "offline",
             "side_reason_banned": "banned",
             "side_reason_drop_channel": "watched for drops",
+            "side_reason_badge": "paused while a badge evolves",
             "side_reason_drops_usable": "usable by drops",
             "side_reason_campaign": "with a campaign for a game TDM mines",
             "side_reason_check_failed": "drops check failed",

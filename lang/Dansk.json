@@ -546,6 +546,7 @@
             "side_reason_offline": "offline",
             "side_reason_banned": "udelukket",
             "side_reason_drop_channel": "ses for drops",
+            "side_reason_badge": "på pause, mens et badge udvikler sig",
             "side_reason_drops_usable": "kan bruges af drops",
             "side_reason_campaign": "med en kampagne for et spil, som TDM miner",
             "side_reason_check_failed": "drops-tjek mislykkedes",

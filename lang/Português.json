@@ -546,6 +546,7 @@
             "side_reason_offline": "offline",
             "side_reason_banned": "banido",
             "side_reason_drop_channel": "assistido para drops",
+            "side_reason_badge": "em pausa enquanto um emblema evolui",
             "side_reason_drops_usable": "utilizável por drops",
             "side_reason_campaign": "com uma campanha de um jogo que o TDM minera",
             "side_reason_check_failed": "verificação de drops falhou",

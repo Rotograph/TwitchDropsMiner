@@ -73,7 +73,7 @@ KEEP_EVENTS_STATES = frozenset({State.INVENTORY_FETCH, State.GAMES_UPDATE, State
 # why a listed channel is no second slot pick, in the order _side_reason() checks them; the last one
 # counts candidates that pick() passed over
 SIDE_REASONS = (
-    "mining_hours", "offline", "banned", "drop_channel", "drops_usable", "campaign",
+    "mining_hours", "offline", "banned", "drop_channel", "badge", "drops_usable", "campaign",
     "check_failed", "not_checked", "visited_or_limit",
 )
 STREAK_REASON = "WATCH_STREAK"
@@ -257,6 +257,8 @@ class IdleWatchService:
         drop = tw.watching_channel.get_with_default(None)
         if drop is not None and drop.id == channel.id:
             return "drop_channel"
+        if drop is not None and tw._inventory_service.evolves_badge(drop):
+            return "badge"
         # the drops flag alone is no reason: track() also sets it for a Twitch-wide or unmined game's campaign,
         # so the AvailableDrops answer and _blocking() decide
         return "drops_usable" if tw.can_watch(channel) else None

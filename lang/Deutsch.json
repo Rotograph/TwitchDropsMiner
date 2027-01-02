@@ -546,6 +546,7 @@
             "side_reason_offline": "offline",
             "side_reason_banned": "gesperrt",
             "side_reason_drop_channel": "für Drops angesehen",
+            "side_reason_badge": "pausiert, während sich ein Abzeichen entwickelt",
             "side_reason_drops_usable": "für Drops nutzbar",
             "side_reason_campaign": "mit einer Kampagne für ein Spiel, das TDM mint",
             "side_reason_check_failed": "Drops-Prüfung fehlgeschlagen",

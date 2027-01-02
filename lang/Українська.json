@@ -546,6 +546,7 @@
             "side_reason_offline": "не в мережі",
             "side_reason_banned": "заблоковано",
             "side_reason_drop_channel": "дивиться для дропів",
+            "side_reason_badge": "призупинено, поки розвивається значок",
             "side_reason_drops_usable": "придатний для дропів",
             "side_reason_campaign": "з кампанією гри, яку видобуває TDM",
             "side_reason_check_failed": "перевірка дропів не вдалася",

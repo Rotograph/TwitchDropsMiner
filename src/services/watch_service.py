@@ -109,7 +109,8 @@ class WatchService:
         - The currently watched channel can no longer progress a wanted campaign
         - The channel's game has higher priority than the watching channel's game
         - The channel has the same game priority but is ACL-based and watching isn't
-        - Same priority and ACL status, but the channel progresses more wanted campaigns
+        - Same priority and ACL status, but the channel progresses more wanted campaigns, or
+          has drops enabled for a reward campaign and watching has not
 
         Args:
             channel: The channel to evaluate as a switch candidate

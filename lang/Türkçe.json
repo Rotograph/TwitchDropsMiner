@@ -546,6 +546,7 @@
             "side_reason_offline": "çevrimdışı",
             "side_reason_banned": "yasaklı",
             "side_reason_drop_channel": "drop için izleniyor",
+            "side_reason_badge": "bir rozet evrimleşirken duraklatıldı",
             "side_reason_drops_usable": "drop tarafından kullanılabilir",
             "side_reason_campaign": "TDM'nin madencilik yaptığı bir oyunun kampanyası var",
             "side_reason_check_failed": "drop kontrolü başarısız",

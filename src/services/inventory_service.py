@@ -28,7 +28,9 @@ from src.config.operations import (
     REWARD_CHANNELS_QUERY,
     REWARD_COMPLETED_QUERY,
     REWARD_HINTS_QUERY,
+    REWARD_LANES_QUERY,
     REWARD_PROGRESS_QUERY,
+    REWARD_SELECTIONS_QUERY,
 )
 from src.config.reward_priority import CrossGameRewards, RewardPriority
 from src.exceptions import (
@@ -37,6 +39,7 @@ from src.exceptions import (
     LoginException,
     MinerException,
     RequestException,
+    RequestInvalid,
 )
 from src.i18n import _
 from src.models import DropsCampaign, RewardCampaign
@@ -107,6 +110,13 @@ class InventoryService:
         self._reward_ledger = RewardLedger()
         # Twitch users of the channels that reward campaigns name, by login.
         self._reward_channels: dict[str, JsonType] = {}
+        # Evolving badges since the last inventory load: (track, lane) by group ID (None: not read),
+        # and the lane equipped on each track (None: none, "": equipping it failed).
+        self._reward_lanes: dict[str, tuple[str, str]] | None = None
+        self._equipped_lanes: dict[str, str | None] = {}
+        # The campaign whose badge was last seen equipped, by track; outlives reloads, so the second
+        # watch stays paused until the lanes are read again.
+        self._evolving: dict[str, str] = {}
 
     def _clear_inventory_state(self) -> None:
         """Clear derived campaign and drop state before replacing inventory."""
@@ -115,6 +125,8 @@ class InventoryService:
         self._twitch.gui.inv.clear()
         self._twitch.inventory.clear()
         self._twitch._mnt_triggers.clear()
+        # New objects, so a lookup or swap still under way for the old inventory changes nothing.
+        self._reward_lanes, self._equipped_lanes = None, {}
 
     def clear_cached_state(self) -> None:
         """Clear local derived miner state while preserving credentials and settings."""
@@ -423,6 +435,102 @@ class InventoryService:
                 logger.warning("Skipping a broken Open Reward Campaign")
         return campaigns
 
+    @staticmethod
+    def _parse_reward_lanes(response: JsonType) -> dict[str, tuple[str, str]]:
+        """Return (track, lane) by group ID for the started groups of evolving badges."""
+        campaigns = response["data"]["currentUser"]["inventory"]["viewerRewardDropCampaignsInProgress"]
+        return {
+            group["id"]: (group["track"], group["lane"])
+            for campaign in _as_list(campaigns) if isinstance(campaign, dict)
+            for group in _as_list(campaign.get("rewardGroups")) if _has_id(group)
+            if all(isinstance(group.get(key), str) and group[key] for key in ("track", "lane"))
+        }
+
+    async def _equip_lanes(
+        self, campaigns: list[RewardCampaign], is_current: Callable[[], bool] | None
+    ) -> list[RewardCampaign]:
+        """Equip one evolving badge per track; return the campaigns this watch can progress.
+
+        The badge the viewer equipped stays while one of these campaigns still earns it. Otherwise
+        the campaign that ends first gets its badge equipped. Without an answer from Twitch
+        nothing is left out, and the next inventory load tries again.
+        """
+        # shortcut: a campaign mines one started group, so a viewer's pick of another started group of
+        # the same campaign is replaced; rank the equipped lane first when that turns up.
+        equipped = self._equipped_lanes
+        if self._reward_lanes is None:
+            lanes: dict[str, tuple[str, str]] = await self._optional_reward_query(
+                REWARD_LANES_QUERY, self._parse_reward_lanes, {}, "Evolving badges are unavailable",
+            )
+            if equipped is not self._equipped_lanes:
+                return campaigns  # replaced by an inventory load meanwhile
+            self._reward_lanes = lanes
+        tracks: dict[str, list[tuple[RewardCampaign, str]]] = {}
+        for campaign in campaigns:
+            if (entry := self._reward_lanes.get(next(iter(campaign.timed_drops)))) is not None:
+                tracks.setdefault(entry[0], []).append((campaign, entry[1]))
+
+        def allowed() -> bool:
+            return equipped is self._equipped_lanes and (is_current is None or is_current())
+
+        left_out: set[str] = set()
+        for track, entries in tracks.items():
+            if track not in equipped:
+                selections: dict[str, str] | None = await self._optional_reward_query(
+                    REWARD_SELECTIONS_QUERY,
+                    lambda reply: {row["track"]: row["lane"] for row in reply["data"]["trackSelections"]},
+                    None, "The equipped badge is unavailable", {"tracks": [track]},
+                )
+                equipped[track] = "" if selections is None else selections.get(track) or None
+            if equipped[track] == "":
+                continue
+            chosen = next((e for e in entries if e[1] == equipped[track]), None)
+            if chosen is None:
+                chosen = min(entries, key=lambda e: e[0].ends_at)
+                self._evolving.pop(track, None)
+                if not allowed():
+                    return campaigns
+                # Sent once: until a reply confirms it, the badge counts as not equipped.
+                previous, equipped[track] = equipped[track], ""
+                operation = GQL_OPERATIONS["SetTrackSelection"].with_variables(
+                    {"input": {"track": track, "lane": chosen[1]}}
+                )
+                operation.single_attempt = True
+                operation.dispatch_allowed = allowed
+                try:
+                    reply = await asyncio.wait_for(
+                        self._twitch.gql_request(operation), timeout=REWARD_OPTIONAL_TIMEOUT
+                    )
+                    if reply["data"]["setTrackSelection"].get("error") is not None:
+                        raise ValueError("refused")
+                except ExitRequest:
+                    raise
+                except RequestInvalid:
+                    # Withdrawn before it reached Twitch: a later tick may still equip it.
+                    equipped[track] = previous
+                    return campaigns
+                except REWARD_ERRORS as exc:
+                    logger.warning("Could not equip the badge to evolve (%s)", type(exc).__name__)
+                    continue
+                equipped[track] = chosen[1]
+                benefits = next(iter(chosen[0].drops)).benefits
+                logger.info("Equipped the badge line of %s", benefits[0].name if benefits else chosen[0].name)
+            self._evolving[track] = chosen[0].id
+            left_out.update(campaign.id for campaign, lane in entries if lane != chosen[1])
+        return [campaign for campaign in campaigns if campaign.id not in left_out]
+
+    def evolves_badge(self, channel: Channel) -> bool:
+        """Whether watching channel earns minutes for an evolving badge, which a second watch slows down."""
+        wanted_games, campaigns = ManualChannels.watch_inventory(self._twitch, channel)
+        return any(
+            isinstance(campaign, RewardCampaign)
+            and campaign.id in self._evolving.values()
+            and campaign.game in wanted_games
+            and campaign.can_earn(channel)
+            and campaign.can_progress_on(channel)
+            for campaign in campaigns
+        )
+
     async def refresh_reward_progress(
         self,
         campaigns: list[RewardCampaign],
@@ -434,6 +542,8 @@ class InventoryService:
         is_current is checked after the request: a reply for a channel that is no longer
         the watched one is dropped without applying (and without a fallback).
         """
+        with private_gql_discovery():
+            campaigns = await self._equip_lanes(campaigns, is_current)
         revisions = {campaign.id: campaign.progress_revision for campaign in campaigns}
         try:
             progress, _campaign_ids = await asyncio.wait_for(

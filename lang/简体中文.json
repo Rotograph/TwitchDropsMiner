@@ -546,6 +546,7 @@
             "side_reason_offline": "离线",
             "side_reason_banned": "被封禁",
             "side_reason_drop_channel": "正在为掉宝观看",
+            "side_reason_badge": "徽章进化期间暂停",
             "side_reason_drops_usable": "掉宝可用",
             "side_reason_campaign": "有 TDM 挖取的游戏的活动",
             "side_reason_check_failed": "掉宝检查失败",

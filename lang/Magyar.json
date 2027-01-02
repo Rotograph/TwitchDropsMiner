@@ -546,6 +546,7 @@
             "side_reason_offline": "offline",
             "side_reason_banned": "kitiltva",
             "side_reason_drop_channel": "dropokért nézve",
+            "side_reason_badge": "szünetel, amíg egy jelvény fejlődik",
             "side_reason_drops_usable": "dropokhoz használható",
             "side_reason_campaign": "TDM által bányászott játék kampányával",
             "side_reason_check_failed": "drop ellenőrzés sikertelen",

@@ -546,6 +546,7 @@
             "side_reason_offline": "offline",
             "side_reason_banned": "zbanowane",
             "side_reason_drop_channel": "oglądane dla dropów",
+            "side_reason_badge": "wstrzymane na czas ewolucji odznaki",
             "side_reason_drops_usable": "do użycia przez dropy",
             "side_reason_campaign": "z kampanią gry, którą TDM wydobywa",
             "side_reason_check_failed": "sprawdzenie dropów nieudane",

@@ -546,6 +546,7 @@
             "side_reason_offline": "desconectado",
             "side_reason_banned": "baneado",
             "side_reason_drop_channel": "visto para drops",
+            "side_reason_badge": "en pausa mientras evoluciona una insignia",
             "side_reason_drops_usable": "utilizable por drops",
             "side_reason_campaign": "con una campaña de un juego que TDM mina",
             "side_reason_check_failed": "falló la comprobación de drops",

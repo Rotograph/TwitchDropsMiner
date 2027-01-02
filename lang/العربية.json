@@ -546,6 +546,7 @@
             "side_reason_offline": "غير متصل",
             "side_reason_banned": "محظور",
             "side_reason_drop_channel": "تُشاهد للإسقاطات",
+            "side_reason_badge": "متوقفة مؤقتًا أثناء تطور شارة",
             "side_reason_drops_usable": "قابلة للاستخدام في الإسقاطات",
             "side_reason_campaign": "مع حملة للعبة يعدّنها TDM",
             "side_reason_check_failed": "فشل فحص الإسقاطات",

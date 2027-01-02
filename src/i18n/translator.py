@@ -551,6 +551,7 @@ class GUIPoints(TypedDict):
     side_reason_offline: str
     side_reason_banned: str
     side_reason_drop_channel: str
+    side_reason_badge: str
     side_reason_drops_usable: str
     side_reason_campaign: str
     side_reason_check_failed: str

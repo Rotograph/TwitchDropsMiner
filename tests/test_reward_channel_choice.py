@@ -70,10 +70,34 @@ def test_mixed_game_switches_away_from_a_healthy_flagless_channel(tmp_path, monk
 
 
 @pytest.mark.asyncio
-async def test_reward_only_game_uses_one_unfiltered_lookup_and_the_top_viewer_channel(tmp_path, monkeypatch):
+@pytest.mark.parametrize(("enabled", "expected"), [(True, 4), (False, 3)])
+async def test_a_sitewide_reward_uses_a_channel_without_drops_only_when_there_is_no_other(
+    tmp_path, monkeypatch, enabled, expected
+):
     client, calls = _fetching_client(tmp_path, monkeypatch, regular=False, reward=True)
-    assert await _select(client) == 3
-    assert calls == [False]
+    if not enabled:
+        live_streams = client.get_live_streams
+
+        async def no_drops_streams(game, *, drops_enabled=True, **_):
+            found = await live_streams(game, drops_enabled=drops_enabled)
+            return [] if drops_enabled else found
+
+        client.get_live_streams = no_drops_streams
+    assert await _select(client) == expected
+    assert calls == [True, False]
+
+
+@pytest.mark.parametrize("picked", [False, True])
+def test_a_sitewide_reward_leaves_a_channel_without_drops_unless_you_picked_it(tmp_path, monkeypatch, picked):
+    client, _calls = _fetching_client(tmp_path, monkeypatch, regular=False, reward=True)
+    flagless = _live(client, 3, 1000, drops_enabled=False)
+    enabled = _live(client, 2, 100, drops_enabled=True)
+    client.watching_channel.set(flagless)
+    client._channel_service.record_watch(flagless, picked=picked)
+    assert client.can_watch(flagless) and client.should_switch(enabled) is not picked
+    client.watching_channel.set(enabled)
+    client._channel_service.record_watch(enabled)
+    assert not client.should_switch(flagless)
 
 
 @pytest.mark.asyncio

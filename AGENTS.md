@@ -1119,7 +1119,8 @@ Only the three "nothing to mine" IDLE entries (`change_state(State.IDLE, idle_wa
   then waiting for the next window, then at the goal inside an open window; then unstarted
   groups that can be mined, then finished ones (`CLAIMED`/`FULFILLED`). Twitch grants a reached goal and keeps it `IN_PROGRESS`, so it
   counts as granted until its window ends. Groups that also need a subscription goal
-  (`subsGoal`) are skipped. Window ends and badge rewards come from `REWARD_HINTS_QUERY`
+  (`subsGoal`) are skipped, and so is an unstarted group whose reward the summary gives only for
+  buying a sub (`bought_rewards()`; Pokemon's Great Ball has `subsGoal` 0). Window ends and badge rewards come from `REWARD_HINTS_QUERY`
   (optional, separate so a rejected field only loses the hints): a reward Twitch reports as
   a badge gets `BADGE`, otherwise it stays `UNKNOWN` ("Other reward"), so the Reward types
   filter applies. A disabled reward type cannot make a flagless stream watchable.
@@ -1187,7 +1188,9 @@ Only the three "nothing to mine" IDLE entries (`change_state(State.IDLE, idle_wa
   run saw 0 -> 1 at 60/60).
   A reading without
   a minute increase bumps the estimate until the extra-minute cutoff switches channels. Reward
-  categories also add live channels without the drops flag in CHANNELS_FETCH. Both
+  categories also add live channels without the drops flag in CHANNELS_FETCH, as a fallback:
+  `get_selection_priority()` ranks drops-enabled ones first (an evolving badge gets no minutes
+  without the flag), but never above a hand-picked channel for that alone. Both
   directory lookups isolate a recoverable error to the affected game and propagate
   shutdown and cancellation. A null game result counts as an empty directory.
   Recheck the watched broadcast before applying each reward reading after an awaited
@@ -1231,14 +1234,22 @@ Persisted operations are defined in `src/config/operations.py` as `GQL_OPERATION
 - **ClaimDrop** - Claim a completed drop
 - **AvailableDrops** - Check which campaigns a channel qualifies for (badge validation)
 - **NotificationsDelete** - Delete Twitch notifications
+- **SetTrackSelection** - Equip an evolving badge
 
-Open Reward Campaigns use six raw `GQLRawQuery` operations, `REWARD_CAMPAIGNS_QUERY`,
+Open Reward Campaigns use eight raw `GQLRawQuery` operations, `REWARD_CAMPAIGNS_QUERY`,
 `REWARD_PROGRESS_QUERY`, `REWARD_HINTS_QUERY` (optional window and badge hints),
 `REWARD_COMPLETED_QUERY` (optional completed list), `REWARD_ARTWORK_QUERY` (only for
-missing artwork) and `REWARD_CHANNELS_QUERY` (only for named channels not resolved yet). Run the optional queries concurrently with individual 5 s timeouts.
+missing artwork), `REWARD_CHANNELS_QUERY` (only for named channels not resolved yet), and
+`REWARD_LANES_QUERY` and `REWARD_SELECTIONS_QUERY` (evolving badges, read one after the other on the
+first progress tick after an inventory load). Run the optional queries of a load concurrently with individual 5 s timeouts.
 Keep artwork separate from progress and catalog reads. Match by campaign, group and
 reward ID; prefer public Twitch CDN thumbnails, then banners, then campaign images.
 Artwork failures must not remove campaigns. These operations have no persisted hashes.
+
+Twitch counts only the badge line (lane) equipped on a track. `InventoryService._equip_lanes` sends
+`SetTrackSelection` only from the progress tick of the watched channel, once per inventory load
+after a failure, and leaves the other lines of that track out of the tick, so they get no uncredited
+hold (only the fallback for a failed progress query can still estimate them). See `tests/test_reward_lanes.py`.
 
 A reply that cannot be read (not JSON, an unknown charset, nested too deep) raises `GQLServerError`, a
 `GQLException`. Callers handle it as one failed request, never as Twitch's refusal or as one bad entry of a
@@ -1260,7 +1271,8 @@ Keep optional reward discovery separate. See `tests/test_gql_resilience.py`.
 1. Selected channel (if user clicked one)
 2. ACL-based channels over directory channels
 3. Game priority order (from settings)
-4. More wanted campaigns progressable on the channel, at equal priority and ACL status
+4. More wanted campaigns progressable on the channel, at equal priority and ACL status;
+   then, in a game with a reward campaign, drops enabled
    (`ChannelService.get_selection_priority()`, also used by `should_switch()`)
 5. For equal earnable drops in automatic mode, ranked logins, then any matching
    language or tag, then followed channels
@@ -1733,11 +1745,13 @@ live in `gui.points`, translated in every locale.
   stores `(campaign ids, read time, "Game: campaign" names)` and logs the names (INFO, only on
   a change; marked `shortcut:`: kept for the first live check of the Recap case, then debug).
   Why a channel is no pick: `_side_reason(channel)` returns one `SIDE_REASONS` key
-  (`mining_hours`, `offline`, `banned`, `drop_channel`, `drops_usable`,
+  (`mining_hours`, `offline`, `banned`, `drop_channel`, `badge`, `drops_usable`,
   `campaign`, `check_failed`, `not_checked`; `visited_or_limit` counts candidates `pick()`
   passed over), the same order and the same drop checks as `side_candidate()`
-  (`_drops_reason()`). Each tick `_note_side_idle()` logs a channel's changed reason (DEBUG)
-  and, while `pick()` returns None, sets `side_idle` (`{key: count}`, null while the slot
+  (`_drops_reason()`). `badge` keeps every channel out while
+  `InventoryService.evolves_badge(drop channel)` holds: a second watch makes Twitch skip most
+  minutes of an evolving badge. Each tick `_note_side_idle()` logs a channel's
+  changed reason (DEBUG) and, while `pick()` returns None, sets `side_idle` (`{key: count}`, null while the slot
   watches or outside side mode; `_forget_side_idle()` at `stop()` and `enter()`)
   and writes the `side_idle` points log line when it changes; `_log_side_stop()` writes
   `side_stopped` with the translated reason when a side watch ends by itself, `side_again`

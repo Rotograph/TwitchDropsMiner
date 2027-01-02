@@ -37,6 +37,12 @@ UNREAD_CHANNEL = re.compile(
     re.IGNORECASE,
 )
 
+# One sentence such as "Buy a sub to earn a Great Ball"; Twitch sends subsGoal 0 for such a reward.
+BOUGHT_REWARD = re.compile(
+    r"(?:buy|purchase|gift)\b.{0,40}?\bsub(?:s|scriptions?)? to (?:earn|get|receive|unlock) (?:an? |the )?(.+)",
+    re.IGNORECASE,
+)
+
 
 def _reward_timestamp(value: object, *, assume_utc: bool = False) -> datetime | None:
     if not isinstance(value, str):
@@ -315,6 +321,24 @@ class RewardCampaign(DropsCampaign):
             and cls._valid_lists(g)
         ]
 
+    @staticmethod
+    def bought_rewards(data: JsonType) -> set[str]:
+        """The lower-case reward names the summary gives only for buying a subscription.
+
+        Empty when the summary offers watching for anything but opening a bought reward, and when a
+        group has a subscription goal of its own: the summary then describes that one.
+        """
+        summary, groups = data.get("summary"), data.get("rewardGroups")
+        if not isinstance(summary, str) or any(
+            isinstance(g, dict) and isinstance(req := g.get("unlockRequirements"), dict) and req.get("subsGoal")
+            for g in (groups if isinstance(groups, list) else ())
+        ):
+            return set()
+        sentences = [" ".join(part.split()) for part in re.split(r"[\n.;!]", summary)]
+        if any("watch" in s.lower() and " to open " not in s.lower() for s in sentences):
+            return set()  # watching may earn it too; "to open" is what follows after buying
+        return {match[1].lower() for s in sentences if (match := BOUGHT_REWARD.fullmatch(s))}
+
     @classmethod
     def from_reward_campaign(
         cls,
@@ -347,7 +371,12 @@ class RewardCampaign(DropsCampaign):
             or ends_at > datetime.max.replace(tzinfo=UTC) - timedelta(days=1)
         ):
             raise ValueError("Invalid reward campaign dates")
-        watch = cls.watch_groups(data)
+        bought = cls.bought_rewards(data)
+        # Twitch lists a bought reward as in progress from 0 minutes on; without it nothing counts.
+        watch = [
+            g for g in cls.watch_groups(data)
+            if g["id"] in progress_by_group or not all(r["name"].strip().lower() in bought for r in g["rewards"])
+        ]
         windows = windows or {}
         ledger = ledger if ledger is not None else RewardLedger()
         states = {

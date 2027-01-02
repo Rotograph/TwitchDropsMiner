@@ -351,7 +351,9 @@ async def test_refresh_updates_minutes_and_resets_extra():
     twitch.gql_request = _gql(_progress_response({"status": "IN_PROGRESS", "currentMinutesWatched": 20}))
     assert await InventoryService(twitch).refresh_reward_progress([campaign], _channel(twitch)) is True
     assert (drop.real_current_minutes, drop.extra_current_minutes) == (20, 0)
-    assert twitch.gql_request.await_count == 1
+    # one progress query; the lookup of evolving badges comes once per inventory load
+    queries = [call.args[0]["query"] for call in twitch.gql_request.await_args_list]
+    assert ["RewardCampaignLanes" in q for q in queries] == [True, False]
 
 
 @pytest.mark.asyncio
@@ -2218,3 +2220,69 @@ async def test_optional_artwork_joins_by_ids_and_cannot_erase_progress(mode):
     assert _drop(campaign).current_minutes == 5
     expected = {"banner": BANNER["image1xURL"], "event": EVENT["image1xURL"]}.get(mode)
     assert _drop(campaign).benefits[0].image_url == expected
+
+
+HOLIDAY_SUMMARY = (
+    "Go to a participating live channel in the following Categories: Art, Music\n"
+    "Buy a sub to earn a Great Ball\n"
+    "Progress Poké Balls and Great Balls to unlock Pokémon badges\n"
+    "Watch 20 minutes over 3 days to open a Great Ball\n"
+)
+
+
+def _named(name, summary, *, others=()):
+    group = _group(goal=20)
+    group["rewards"][0]["name"] = name
+    return _data([group, *others]) | {"summary": summary}
+
+
+@pytest.mark.parametrize("summary", [
+    HOLIDAY_SUMMARY,
+    "Purchase or gift a subscription to get the Great Ball!",
+    "Welcome. Gift 2 subs to unlock a great ball.",
+])
+def test_a_reward_you_must_buy_is_mined_only_once_twitch_lists_it(summary):
+    data = _named("Great Ball", summary)
+    assert _build(data=data) is None
+    started = _build({"status": "IN_PROGRESS", "currentMinutesWatched": 0, "grantCount": 0}, data=data)
+    assert started is not None and started.earnable_from_reading
+
+
+@pytest.mark.parametrize(("name", "summary"), [
+    ("Prinplup", HOLIDAY_SUMMARY),  # another reward of the same event
+    ("Great Ball", None),
+    ("Great Ball", "Watch 20 minutes to earn a Great Ball"),
+    ("Great Ball", "Watch 20 minutes or buy a sub to earn a Great Ball"),
+    ("Great Ball", "Buy a sub or watch 20 minutes after any sub to earn a Great Ball"),
+    ("Great Ball", "Buy a sub to earn a Great Ball or watch 20 minutes"),
+    ("Great Ball", "Buy a sub to earn a Great Ball! Or watch 20 minutes."),
+    ("Great Ball", "Watch 20 minutes; buy a sub to earn a Great Ball"),
+    ("Great Ball", "Watch 20 minutes to earn a Great Ball\nBuy a sub to earn a Great Ball"),
+    ("Great Ball", "Buy a sub to earn a Great Ball Deluxe"),
+    ("Ball", "Buy a sub to earn a Great Ball"),
+    ("Great Ball", "Buy a sub to support the channel. Watch to earn a Great Ball"),
+    ("Great Ball", "Subscribers earn a Great Ball twice"),
+])
+def test_a_reward_you_can_watch_for_is_kept(name, summary):
+    assert _build(data=_named(name, summary)) is not None
+
+
+@pytest.mark.parametrize("change", [
+    {"summary": 5}, {"summary": ["Buy a sub to earn a Great Ball"]}, {"rewardGroups": None}, {"rewardGroups": [None, 1]},
+    {"rewardGroups": [{"unlockRequirements": None}]},
+    *({"summary": text} for text in ("\n" * 50_000, " " * 50_000, "buy a sub " * 10_000, "buy sub to earn " * 10_000)),
+])
+def test_odd_or_long_campaign_text_names_no_bought_reward(change):
+    names = RewardCampaign.bought_rewards(_data() | {"summary": "x"} | change)
+    assert not names & {"great ball"}
+
+
+def test_the_summary_of_a_separate_subscription_goal_hides_no_watch_goal():
+    sub_goal = _group("g-sub", goal=0, subs=1)
+    assert _build(data=_named("Great Ball", "Buy a sub to earn a Great Ball", others=[sub_goal])) is not None
+
+
+def test_a_bought_reward_hides_no_other_goal_of_its_campaign():
+    other = _group("g-other", goal=30)
+    campaign = _build(data=_named("Great Ball", HOLIDAY_SUMMARY, others=[other]))
+    assert campaign is not None and list(campaign.timed_drops) == ["g-other"]

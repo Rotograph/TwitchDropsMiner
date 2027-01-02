@@ -546,6 +546,7 @@
             "side_reason_offline": "離線",
             "side_reason_banned": "被封鎖",
             "side_reason_drop_channel": "正在為掉寶觀看",
+            "side_reason_badge": "徽章進化期間暫停",
             "side_reason_drops_usable": "掉寶可用",
             "side_reason_campaign": "有 TDM 挖取的遊戲的活動",
             "side_reason_check_failed": "掉寶檢查失敗",
