@@ -49,28 +49,33 @@ class PointsBonus:
             self._task = self._channel = None
         user_id = IdleEvents.current_user(self._twitch)
         if (
-            channel is not None and user_id is not None
+            channel is not None and channel._stream is not None and user_id is not None
             and self._task is None and monotonic() >= self._next_check
             and self._idle.may_act(channel, "claim_bonus")
         ):
-            self._next_check = monotonic() + self.CHECK_INTERVAL
             self._channel = channel
-            self._task = asyncio.create_task(self._check(channel, user_id))
+            self._task = asyncio.create_task(self._check(channel, user_id, channel._stream.broadcast_id))
 
-    async def _check(self, channel: IdleChannel, user_id: int) -> None:
+    async def _check(self, channel: IdleChannel, user_id: int, broadcast_id: int) -> None:
         def allowed() -> bool:
             return (
                 user_id == IdleEvents.current_user(self._twitch)
+                and channel._stream is not None and channel._stream.broadcast_id == broadcast_id
                 and self._idle.may_act(channel, "claim_bonus")
             )
 
         try:
-            response = await send_once(
-                self._twitch,
-                GQL_OPERATIONS["ChannelPointsContext"].with_variables({"channelLogin": channel.login}),
-                allowed,
-                timeout=self.TIMEOUT,
-            )
+            try:
+                response = await send_once(
+                    self._twitch,
+                    GQL_OPERATIONS["ChannelPointsContext"].with_variables({"channelLogin": channel.login}),
+                    allowed,
+                    timeout=self.TIMEOUT,
+                )
+            finally:
+                # The transport can queue this read behind authentication. Count from
+                # its completion, even if the reply was lost or the watch was cancelled.
+                self._next_check = monotonic() + self.CHECK_INTERVAL
             if response is None or response.get("errors"):
                 return
             answered = response["data"]["community"]["channel"]

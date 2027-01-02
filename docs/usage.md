@@ -246,8 +246,9 @@ In builds from source, set up **Idle watching**, then open **Settings → Mining
 Advanced** and turn on **Claim channel points bonuses while idle watching**. This is
 off by default.
 
-TDM checks the channel it is watching while idle, at most once every five minutes.
-If Twitch offers a bonus there, TDM claims it. It does not check your other listed
+TDM checks the channel it is watching while idle and waits at least five minutes
+after each check. If Twitch offers a bonus, TDM claims it. If the streamer restarts,
+TDM must watch the new stream first. It does not check your other listed
 channels. Checks stop when you pause, leave mining hours, sign out, turn the option
 off or start watching for drops. The setting stays saved if you change accounts.
 

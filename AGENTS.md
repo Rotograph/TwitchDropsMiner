@@ -411,9 +411,12 @@ lang/                # Translation JSON files (20 languages)
   same-instance edits, but accept lower restored revisions and discard stale saves
   on restart. Never persist the transient `idle_instance_id`.
   `claim_bonus` (`src/services/points_bonus.py`) reads `ChannelPointsContext` for the
-  confirmed idle channel only, at most once per five minutes. Switching channels or
-  toggling the option never resets that interval. It needs no websocket topic. Run the
-  check beside the watch loop so a slow reply cannot delay watch requests. Recheck
+  confirmed idle broadcast only. Recheck its broadcast ID before dispatch, even if
+  discovery reuses the same channel object after a stream restart. Allow at least
+  five minutes after each read finishes, including cancellation and failures.
+  Switching channels or toggling the option never resets that interval.
+  It needs no websocket topic. Run the check alongside the watch loop so it can
+  keep watching while a request is pending. Recheck
   consent, account and channel before the claim, then reserve the account and claim ID
   in `IdleLedger` and send one guarded attempt. Never retry an unknown result.
   See `tests/test_idle_bonus.py`.

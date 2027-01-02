@@ -104,6 +104,81 @@ async def test_reads_the_idle_channel_every_five_minutes_and_claims_a_bonus_once
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("outcome", ["ok", "error", "cancelled"])
+async def test_slow_dispatch_still_leaves_five_minutes_between_reads(miner, outcome):
+    tw = miner
+    started = asyncio.Event()
+
+    async def delayed_read(op):
+        # Time spent waiting for authentication or the shared browser transport.
+        tw.clock[0] += 4
+        started.set()
+        if outcome == "cancelled":
+            await asyncio.Event().wait()
+        if outcome == "error":
+            raise TimeoutError
+        return points(None)
+
+    tw.replies[READ] = delayed_read
+    await tw.bonus.follow(tw.current)
+    await asyncio.wait_for(started.wait(), timeout=5)
+    if outcome == "cancelled":
+        await tw.bonus.follow(None)
+    else:
+        await asyncio.wait_for(tw.bonus._task, timeout=5)
+    tw.replies[READ] = points(None)
+    tw.clock[0] += 299
+    await check(tw)
+    assert names(tw) == [READ]
+    tw.clock[0] += 1
+    await check(tw)
+    assert names(tw) == [READ, READ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stage", ["scheduled", "reading", "reserved"])
+async def test_new_broadcast_on_same_channel_cannot_inherit_a_bonus_check(miner, stage):
+    tw = miner
+
+    def restart_stream():
+        tw.current.external_update(user(1, broadcast=11)["data"]["user"], [])
+
+    if stage == "scheduled":
+        await tw.bonus.follow(tw.current)
+        restart_stream()
+        await asyncio.wait_for(tw.bonus._task, timeout=5)
+        assert not tw.calls
+    elif stage == "reading":
+        async def recheck(op):
+            # Discovery reuses the channel object while checking for bans.
+            tw.rows["one"] = user(1, broadcast=11)
+            await tw.idle._live_channels(tw.settings.idle_channels, [tw.current])
+            tw.allowed.append(op.dispatch_allowed())
+            return points()
+
+        tw.replies[READ] = recheck
+        await check(tw)
+        assert names(tw) == [READ] and tw.allowed == [False]
+        assert not tw.bonus.ledger.path.exists()
+    else:
+        reserve = tw.bonus.ledger.reserve
+
+        async def restart_after_reservation(*args):
+            saved = await reserve(*args)
+            restart_stream()
+            return saved
+
+        tw.bonus.ledger.reserve = restart_after_reservation
+        await check(tw)
+        assert tw.bonus.ledger.path.exists() and names(tw) == [READ]
+    # Only a successful watch of the new broadcast can start another check.
+    tw.clock[0] += 300
+    tw.replies[READ] = points("new-bonus")
+    await check(tw)
+    assert names(tw)[-2:] == [READ, CLAIM]
+
+
+@pytest.mark.asyncio
 async def test_switching_channels_or_reopening_consent_does_not_read_sooner(miner):
     tw = miner
     tw.replies[READ] = points(None)
