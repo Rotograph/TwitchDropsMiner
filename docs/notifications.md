@@ -71,7 +71,7 @@ missing; the absence of a Telegram message does not mean a claim failed.
 
 ## Discord webhook setup
 
-Sending alerts to an existing thread requires a Docker image built from the latest source.
+Starting in v2.10.0, Discord alerts can go to an existing forum or media post.
 
 1. In your Discord server, open the target channel's **Edit Channel → Integrations →
    Webhooks** settings and create a webhook. You need permission to manage webhooks.

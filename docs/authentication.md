@@ -54,7 +54,7 @@ attempts. An old browser failure is not evidence that renewal failed.
 
 ## Docker and timezone
 
-Use the `rangermix/twitch-drops-miner:2.9.3` image or build a [Docker image from source](installation.md#build-a-source-checkout).
+Use the `rangermix/twitch-drops-miner:2.10.0` image or build a [Docker image from source](installation.md#build-a-source-checkout).
 Both include Firefox, Chromium, Xvfb, a window manager and noVNC. A home server or
 NAS can run either image without a display.
 Only the dashboard port is published. VNC and login-browser control remain on container
@@ -75,17 +75,17 @@ not guarantee successful sign-in.
 
 Download the helper matching your **miner version** from the sign-in screen or its
 [GitHub release](https://github.com/rangermix/TwitchDropsMiner/releases). The
-[v2.9.3 release](https://github.com/rangermix/TwitchDropsMiner/releases/tag/v2.9.3)
+[v2.10.0 release](https://github.com/rangermix/TwitchDropsMiner/releases/tag/v2.10.0)
 includes the archives below.
 Choose the platform of the computer where you will run the helper, which may differ
 from your miner server:
 
-| Computer | v2.9.3 archive |
+| Computer | v2.10.0 archive |
 | --- | --- |
-| Windows x64 | `tdm-login-helper-2.9.3-windows-x64.tar.gz` |
-| Linux x64 | `tdm-login-helper-2.9.3-linux-x64.tar.gz` |
-| macOS Apple silicon (arm64) | `tdm-login-helper-2.9.3-macos-arm64.tar.gz` |
-| macOS Intel (x64) | `tdm-login-helper-2.9.3-macos-x64.tar.gz` |
+| Windows x64 | `tdm-login-helper-2.10.0-windows-x64.tar.gz` |
+| Linux x64 | `tdm-login-helper-2.10.0-linux-x64.tar.gz` |
+| macOS Apple silicon (arm64) | `tdm-login-helper-2.10.0-macos-arm64.tar.gz` |
+| macOS Intel (x64) | `tdm-login-helper-2.10.0-macos-x64.tar.gz` |
 
 Extract the archive to a folder before running it. Install a native Chrome, Chromium,
 or Firefox 143+ browser on that computer; the helper does not include a browser.
@@ -271,8 +271,8 @@ authentication. Use a proxy you trust. New settings apply the next time the serv
 browser starts.
 
 Starting with v2.9.0, enter a SOCKS5 proxy as `socks5://host:port` or
-`socks5h://host:port`. Both forms let the proxy resolve Twitch's hostnames, so the miner host's
-DNS is not used for Twitch. SOCKS proxies with a username or password are not
+`socks5h://host:port`. Both forms let the proxy resolve Twitch's hostnames for
+requests routed through it. SOCKS proxies with a username or password are not
 supported: the miner's own requests would authenticate, but the server browser
 cannot, so **Verify** rejects such a URL and renewal reports `CONFIG` with reason
 `proxy`. SOCKS4 is not supported. A SOCKS or mixed inbound without
@@ -283,9 +283,11 @@ change the scheme to `http://`.
 TDM's own Twitch requests (mining, websocket) do not read the `HTTP_PROXY` or
 `HTTPS_PROXY` environment variables; set the proxy under **Settings → General**.
 
-The embedded sign-in browser follows the container’s network. The desktop helper
-signs in using its computer’s network. Keep the sign-in and miner routes to Twitch
-consistent.
+The embedded sign-in browser uses the container’s network. It does not inherit the
+proxy saved in TDM. If a browser session is missing an SDK cookie, an account
+check during sign-in can also connect directly. The desktop helper uses its own
+computer’s network. Keep the sign-in and miner routes to Twitch consistent.
+Passing **Verify** does not guarantee that sign-in or automatic renewal will work.
 
 ## Dashboard access and container isolation
 

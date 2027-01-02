@@ -1482,6 +1482,10 @@ protocol rejection; preserve rejection and target-cleanup assertions.
   migration requirements without claiming live Twitch acceptance.
   When a feature ships, replace its source-only or Unreleased labels in public guides;
   retain accurate version-of-introduction statements for historical features.
+  For upgrades from v2.10.0 onward, preserve `data/idle-actions.sqlite3` with the
+  data mount. It prevents repeat attempts after uncertain raid or prediction replies.
+  Keep the account-specific prediction consent and per-event spending limit explicit
+  in guidance about idle watching.
 - `.github/workflows/github-release.yml` verifies the existing tag against the
   dispatched source SHA and checks branch/package/lock/source version equality.
   Only the final publishing job has `contents: write`. `publish_release.py` creates
