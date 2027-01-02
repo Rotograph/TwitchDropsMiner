@@ -47,6 +47,8 @@ with Python, third-party hosting, and services operated for other users are not 
   while no drop can be mined. This is off by default and skips confirmed bans.
   Twitch may still credit drops for excluded games, and your automatic claiming
   settings apply.
+  Builds from source also let you [claim channel points bonuses](docs/usage.md#claim-channel-points-bonuses-while-idle-watching)
+  on the channel TDM watches while idle.
   A separate [chat option](docs/usage.md#join-chat-while-idle-watching) can make
   your name visible in chat without posting messages. You can also opt in to
   [joining raids](docs/usage.md#join-raids-while-idle-watching) without switching channels.

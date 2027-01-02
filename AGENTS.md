@@ -410,6 +410,16 @@ lang/                # Translation JSON files (20 languages)
   Match opt-ins and editable game/channel/tag lists to the miner process. Preserve
   same-instance edits, but accept lower restored revisions and discard stale saves
   on restart. Never persist the transient `idle_instance_id`.
+  `claim_bonus` (`src/services/points_bonus.py`) reads `ChannelPointsContext` for the
+  confirmed idle broadcast only. Recheck its broadcast ID before dispatch, even if
+  discovery reuses the same channel object after a stream restart. Allow at least
+  five minutes after each read finishes, including cancellation and failures.
+  Switching channels or toggling the option never resets that interval.
+  It needs no websocket topic. Run the check alongside the watch loop so it can
+  keep watching while a request is pending. Recheck
+  consent, account and channel before the claim, then reserve the account and claim ID
+  in `IdleLedger` and send one guarded attempt. Never retry an unknown result.
+  See `tests/test_idle_bonus.py`.
   `join_chat` uses one separate IRC connection through the configured proxy.
   Only PASS, NICK, JOIN and a fixed PONG are allowed. Do not post, log or persist
   chat messages or expose credentials. See `tests/test_chat_presence.py`.

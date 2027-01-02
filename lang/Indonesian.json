@@ -220,6 +220,8 @@
             "idle_channels_save_error": "Channel tidak dapat disimpan. Masukkan hingga 20 nama channel Twitch, hanya dengan huruf, angka, dan garis bawah.",
             "advanced": "Pengaturan lanjutan",
             "advanced_save_error": "Pengaturan ini tidak dapat disimpan. Coba lagi.",
+            "claim_bonus": "Klaim bonus poin saluran saat menonton dalam mode siaga",
+            "claim_bonus_help": "Setiap lima menit, TDM memeriksa saluran yang Anda tonton saat siaga dan mengklaim bonus yang tersedia. TDM tidak pernah mengklaim bonus yang sama dua kali, meskipun Twitch tidak mengonfirmasi klaim tersebut.",
             "join_chat": "Gabung ke obrolan saat menonton dalam mode siaga",
             "join_chat_help": "Nama Anda mungkin muncul di daftar obrolan kanal yang ditonton dalam mode siaga. TDM menerima pesan obrolan, tetapi tidak pernah menyimpan atau mengirim pesan.",
             "join_raids": "Ikut raid saat menonton dalam mode siaga",

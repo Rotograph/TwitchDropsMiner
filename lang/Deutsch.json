@@ -221,6 +221,8 @@
             "idle_channels_save_error": "Die Kanäle konnten nicht gespeichert werden. Geben Sie bis zu 20 Twitch-Kanalnamen ein, nur mit Buchstaben, Ziffern und Unterstrichen.",
             "advanced": "Erweitert",
             "advanced_save_error": "Diese Einstellung konnte nicht gespeichert werden. Versuche es erneut.",
+            "claim_bonus": "Kanalpunkte-Boni beim Zuschauen im Leerlauf abholen",
+            "claim_bonus_help": "TDM prüft alle fünf Minuten den im Leerlauf angesehenen Kanal und holt einen verfügbaren Bonus ab. Derselbe Bonus wird nie zweimal angefordert, auch wenn Twitch ihn nicht bestätigt.",
             "join_chat": "Beim Zuschauen im Leerlauf dem Chat beitreten",
             "join_chat_help": "Dein Name kann in der Chatliste des Kanals erscheinen, dem du im Leerlauf zusiehst. TDM empfängt Chatnachrichten, speichert sie aber nie und schreibt nichts in den Chat.",
             "join_raids": "Beim Zuschauen im Leerlauf an Raids teilnehmen",

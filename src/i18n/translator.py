@@ -378,6 +378,8 @@ class GUISettings(TypedDict):
     idle_channels_save_error: str
     advanced: str
     advanced_save_error: str
+    claim_bonus: str
+    claim_bonus_help: str
     join_chat: str
     join_chat_help: str
     join_raids: str

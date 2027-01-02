@@ -220,6 +220,8 @@
             "idle_channels_save_error": "Kanály se nepodařilo uložit. Zadejte až 20 názvů kanálů Twitch, pouze s písmeny, číslicemi a podtržítky.",
             "advanced": "Pokročilé nastavení",
             "advanced_save_error": "Nastavení se nepodařilo uložit. Zkuste to znovu.",
+            "claim_bonus": "Vyzvedávat bonusy bodů kanálu při sledování v době nečinnosti",
+            "claim_bonus_help": "TDM každých pět minut zkontroluje kanál sledovaný v nečinnosti a vyzvedne dostupný bonus. Stejný bonus nikdy nevyzvedává dvakrát, ani když Twitch vyzvednutí nepotvrdí.",
             "join_chat": "Připojit se k chatu při sledování v době nečinnosti",
             "join_chat_help": "Vaše jméno se může zobrazit v seznamu účastníků chatu kanálu, který sledujete v době nečinnosti. TDM zprávy chatu přijímá, ale neukládá je ani do chatu nepíše.",
             "join_raids": "Připojit se k raidům při sledování v době nečinnosti",

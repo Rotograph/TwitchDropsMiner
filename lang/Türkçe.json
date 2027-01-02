@@ -220,6 +220,8 @@
             "idle_channels_save_error": "Kanallar kaydedilemedi. Yalnızca harf, rakam ve alt çizgi kullanarak en fazla 20 Twitch kanal adı girin.",
             "advanced": "Gelişmiş ayarlar",
             "advanced_save_error": "Bu ayar kaydedilemedi. Tekrar deneyin.",
+            "claim_bonus": "Boştayken izlenen kanaldaki kanal puanı bonuslarını al",
+            "claim_bonus_help": "TDM, boştayken izlediğiniz kanalı beş dakikada bir kontrol eder ve varsa bonusu alır. Twitch işlemi onaylamasa bile aynı bonusu ikinci kez almayı denemez.",
             "join_chat": "Boştayken izlediğim kanalın sohbetine katıl",
             "join_chat_help": "Adınız, boştayken izlediğiniz kanalın sohbet listesinde görünebilir. TDM sohbet mesajlarını alır, ancak kaydetmez ve sohbete mesaj göndermez.",
             "join_raids": "Boştayken izlenen kanaldaki baskınlara katıl",

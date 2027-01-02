@@ -175,6 +175,8 @@
             "idle_channels_save_error": "A csatornákat nem sikerült menteni. Adjon meg legfeljebb 20 Twitch-csatornanevet, csak betűkkel, számjegyekkel és aláhúzásjelekkel.",
             "advanced": "Speciális beállítások",
             "advanced_save_error": "A beállítást nem sikerült menteni. Próbáld újra.",
+            "claim_bonus": "Csatornapont-bónuszok átvétele üresjárati nézés közben",
+            "claim_bonus_help": "A TDM ötpercenként ellenőrzi az üresjáratban nézett csatornát, és átveszi az elérhető bónuszt. Ugyanazt a bónuszt soha nem kéri kétszer, akkor sem, ha a Twitch nem igazolja vissza.",
             "join_chat": "Csatlakozás a csevegéshez üresjárati nézés közben",
             "join_chat_help": "A neved megjelenhet az üresjáratban nézett csatorna csevegőinek listáján. A TDM fogadja a csevegés üzeneteit, de nem menti őket, és nem ír a csevegésbe.",
             "join_raids": "Csatlakozás a raidekhez üresjárati nézés közben",

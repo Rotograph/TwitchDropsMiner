@@ -1982,7 +1982,8 @@ function updateSettingsUI(settings, authoritative = false, changedFields = []) {
         settings = {...settings, mining_benefits: state.settings.mining_benefits};
     }
     settings = reconcileMiningOptIns(settings, authoritative, changedFields);
-    settings = {...settings, ...acceptAdvancedSetting('join_chat', settings, authoritative),
+    settings = {...settings, ...acceptAdvancedSetting('claim_bonus', settings, authoritative),
+        ...acceptAdvancedSetting('join_chat', settings, authoritative),
         ...acceptAdvancedSetting('join_raids', settings, authoritative)};
     if (!acceptsSettingsRevision(settings, 'cross_game_rewards_revision', authoritative)
         || !Array.isArray(settings.cross_game_rewards)) {
@@ -3815,7 +3816,7 @@ function applyTranslations(t) {
             if (error && !error.hidden) error.textContent = predictions.save_error;
         }
         if (advanced) advanced.textContent = t.gui.settings.advanced;
-        for (const key of ['join_chat', 'join_raids']) {
+        for (const key of ['claim_bonus', 'join_chat', 'join_raids']) {
             const id = key.replaceAll('_', '-');
             const label = document.getElementById(`${id}-label`);
             if (label) label.textContent = t.gui.settings[key];
@@ -4383,6 +4384,7 @@ document.addEventListener('DOMContentLoaded', () => {
         saveAutoClaimSettings('global', null, event.target.checked));
     document.getElementById('allow-unlinked-campaigns').addEventListener('change', onUnlinkedMiningChange);
     document.getElementById('prefer-followed-channels').addEventListener('change', onPreferFollowedChange);
+    document.getElementById('claim-bonus').addEventListener('change', () => saveAdvancedSetting('claim_bonus'));
     document.getElementById('join-chat').addEventListener('change', () => saveAdvancedSetting('join_chat'));
     document.getElementById('join-raids').addEventListener('change', () => saveAdvancedSetting('join_raids'));
     document.getElementById('predictions-enabled').addEventListener('change', savePredictions);

@@ -220,6 +220,8 @@
             "idle_channels_save_error": "Nie udało się zapisać kanałów. Wpisz do 20 nazw kanałów Twitch, używając tylko liter, cyfr i podkreśleń.",
             "advanced": "Ustawienia zaawansowane",
             "advanced_save_error": "Nie udało się zapisać tego ustawienia. Spróbuj ponownie.",
+            "claim_bonus": "Odbieraj bonusy punktów kanału podczas oglądania w trybie bezczynności",
+            "claim_bonus_help": "Co pięć minut TDM sprawdza kanał oglądany w trybie bezczynności i odbiera dostępny bonus. Nigdy nie próbuje odebrać tego samego bonusu dwa razy, nawet jeśli Twitch nie potwierdzi odbioru.",
             "join_chat": "Dołączaj do czatu podczas oglądania w trybie bezczynności",
             "join_chat_help": "Twoja nazwa może pojawić się na liście uczestników czatu kanału oglądanego w trybie bezczynności. TDM odbiera wiadomości z czatu, ale ich nie zapisuje i nic nie wysyła.",
             "join_raids": "Dołączaj do rajdów podczas oglądania w trybie bezczynności",

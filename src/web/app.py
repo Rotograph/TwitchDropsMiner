@@ -102,6 +102,7 @@ class SettingsUpdate(BaseModel):
     drop_name_blacklist: list[str] | None = None
     excluded_games: list[str] | None = None
     idle_channels: list[str] | None = None
+    claim_bonus: StrictBool | None = None
     join_chat: StrictBool | None = None
     join_raids: StrictBool | None = None
     idle_instance_id: str | None = None

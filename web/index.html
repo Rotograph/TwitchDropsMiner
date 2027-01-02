@@ -432,6 +432,14 @@
                     <details id="advanced-settings" class="settings-section">
                         <summary id="settings-advanced-header">Advanced</summary>
                         <label class="checkbox-label">
+                            <input type="checkbox" id="claim-bonus" disabled aria-describedby="claim-bonus-help">
+                            <span id="claim-bonus-label">Claim channel points bonuses while idle watching</span>
+                        </label>
+                        <p id="claim-bonus-help" class="help-text">Every five minutes, TDM checks the channel you
+                            watch while idle and claims an available bonus. It never claims the same bonus twice, even
+                            if Twitch does not confirm the claim.</p>
+                        <p id="claim-bonus-error" class="help-text" role="alert" hidden></p>
+                        <label class="checkbox-label">
                             <input type="checkbox" id="join-chat" disabled aria-describedby="join-chat-help">
                             <span id="join-chat-label">Join chat while idle watching</span>
                         </label>

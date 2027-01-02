@@ -220,6 +220,8 @@
             "idle_channels_save_error": "Impossibile salvare i canali. Inserisci fino a 20 nomi di canali Twitch, usando solo lettere, cifre e trattini bassi.",
             "advanced": "Impostazioni avanzate",
             "advanced_save_error": "Impossibile salvare questa impostazione. Riprova.",
+            "claim_bonus": "Riscatta i bonus di punti canale durante la visione nei periodi di inattività",
+            "claim_bonus_help": "Ogni cinque minuti TDM controlla il canale che guardi quando non ci sono drop da ottenere e riscatta il bonus disponibile. Non richiede mai due volte lo stesso bonus, anche se Twitch non conferma la richiesta.",
             "join_chat": "Entra in chat durante la visione nei periodi di inattività",
             "join_chat_help": "Il tuo nome può apparire nell’elenco della chat del canale seguito nei periodi di inattività. TDM riceve i messaggi della chat, ma non li salva mai e non scrive in chat.",
             "join_raids": "Partecipa ai raid durante la visione nei periodi di inattività",
